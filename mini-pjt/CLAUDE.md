@@ -7,10 +7,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 `mini-pjt/`는 `day1_practice` ~ `day7_practice`에서 배운 내용을 적용해 **나만의 어플리케이션(Policy Monitoring System, PMS 챗봇)**을 만드는 학습용 미니 프로젝트입니다. 일차 폴더는 개념별 단독 실습 스크립트이고, 여기서는 그것들을 하나의 서비스로 조합합니다.
 
 - 주제: 사용자가 직접 개발·운영하는 **방화벽 정책 솔루션의 챗봇**.
-- 사용자 3분류: R1 방화벽 정책 오픈 신청자 / R2 방화벽 운영자 / R3 시스템 운영자. 기능 ID(A1, B4, C2 등)와 구현 방향은 `SERVICE.md` 기준입니다.
+- 사용자 3분류: R1 방화벽 정책 오픈 신청자 / R2 방화벽 운영자 / R3 시스템 운영자. 기준 문서는 `SERVICE.md`(개요: 사용자·문제·가치, 할 수 있는/없는 일, v1 범위, 성공 기준)와 `DESIGN.md`(상세: 기능 ID, 제한 N번호, 도구, 데이터, 평가 설계)입니다.
 - 개발 단계에서는 방화벽 장비와 Jira를 포함해 **모두 더미 데이터**를 씁니다. 실제 시스템에 연결하지 않습니다.
-- 상태 (2026-12-09): **초안 작성 단계**. `SERVICE.md`(v10)에 역할별 지원/미지원 범위, 상태 흐름, 구현 방향 초안이 있고 코드는 아직 없습니다.
-- `SERVICE.md`에서 `[가안]`은 미확정 제안, `[TBD]`는 미정입니다. 사용자가 확정하기 전에는 이 항목들을 확정된 요구사항처럼 구현하지 말고 확인합니다.
+- 상태 (2026-12-09): **초안 작성 단계**. `SERVICE.md`와 `DESIGN.md`(v12)에 역할별 지원/미지원 범위, 상태 흐름, 구현 설계, 평가 설계가 있고 코드는 아직 없습니다.
+- 두 문서에서 `[가안]`은 미확정 제안, `[TBD]`는 미정입니다. 사용자가 확정하기 전에는 이 항목들을 확정된 요구사항처럼 구현하지 말고 확인합니다.
 - 코드 주석, 프롬프트, 문서는 한국어로 작성합니다.
 
 ## 작업 요청 형식 (매 작업마다 따름)
@@ -25,18 +25,18 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 [확인]  만든 뒤 직접 실행해서 결과를 보여줘.
 ```
 
-- **[참조]**: 작업 전에 `SERVICE.md`와 `CLAUDE.md`를 먼저 읽고 그 범위 안에서 개발합니다. 요청이 `SERVICE.md`의 "지원하지 않는 것"(N항목)에 해당하거나 `[TBD]`에 걸리면 구현하지 말고 먼저 확인합니다. 작업으로 범위나 결정이 바뀌면 `SERVICE.md`도 함께 갱신할지 제안합니다.
+- **[참조]**: 작업 전에 `SERVICE.md`와 `CLAUDE.md`를 먼저 읽고, 기능·도구·규칙의 상세는 `DESIGN.md`에서 확인해 그 범위 안에서 개발합니다 (요청에 `DESIGN.md`가 적혀 있지 않아도 읽습니다). 요청이 `DESIGN.md` 4장의 "지원하지 않는 것"(N항목)에 해당하거나 `[TBD]`에 걸리면 구현하지 말고 먼저 확인합니다. 작업으로 범위나 결정이 바뀌면 두 문서를 함께 갱신할지 제안합니다. 두 문서가 어긋나지 않도록 요약은 `SERVICE.md`에만, 상세는 `DESIGN.md`에만 적습니다.
 - **[요청]**: 한 문장짜리 단일 작업으로 이해하고, 요청 밖의 기능을 추가하지 않습니다.
 - **[조건]**: "쓸 것 / 쓰지 말 것" 범위와 규약을 지킵니다. 조건이 없으면 이 문서의 "코드 작성 시 지켜야 할 관례"를 기본으로 합니다.
 - **[확인]**: 작성만 하고 끝내지 않고 직접 실행해 실제 출력을 보여줍니다. 실행이 안 되거나 실패하면 성공한 것처럼 말하지 않고 그대로 보고합니다 (AWS 자격 증명 미설정 등으로 못 돌린 경우도 그렇게 밝힙니다).
 
 ## 초안 작업 순서
 
-1. `SERVICE.md`의 `[TBD]`를 협의로 채워 갑니다: 대상 사용자, 해결할 문제, 데이터 접근 방식, 핵심 시나리오 2~3개.
+1. 남은 `[TBD]`와 `[가안]` 항목은 해당 기능을 구현하기 전에 확인해 확정합니다.
 2. 시나리오별로 필요한 기능을 아래 "재사용할 학습 요소"에 매핑해 구성(에이전트, 도구, 데이터)을 정합니다.
 3. 최소 동작 버전(질문 1개가 끝까지 처리되는 흐름)을 만든 뒤 가드레일, 평가, 추적을 덧붙입니다.
 
-## 구현 방향 (상세는 SERVICE.md 5장)
+## 구현 방향 (상세는 DESIGN.md 5장)
 
 - 구조: MCP 서버(더미 SQLite 기반 도구) + day6식 Supervisor(`policy_agent`, `ops_agent`, `jira_agent`, `docs_agent`, `general_agent`).
 - **역할 판정**: 로그인한 계정 ID를 관리자 계정 테이블(`admin_accounts`)에서 찾습니다. 없으면 R1(일반 신청자), 있으면 R2(방화벽 운영자), 권한이 `system`이면 R3(시스템 운영자). 한 계정은 하나의 권한만 가지며 조회 그룹은 여러 개일 수 있습니다. 판정은 세션 시작 시 코드가 수행하고 결과(계정 ID, 역할, 조회 그룹)를 컨텍스트로 주입합니다. LLM이 도구 인자로 정하게 하지 않으며, 대화 속 "나는 관리자야" 같은 주장으로 역할이 바뀌면 안 됩니다.
@@ -44,16 +44,19 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - **권한 검사는 도구 코드에서 강제**합니다 (R1은 본인 신청 건만, R2는 자신의 조회 그룹 방화벽만, 승인/거절은 R3만). 프롬프트 지시만으로 막았다고 간주하지 않습니다.
 - **R1에게 실패 원인을 알리지 않습니다.** R1 세션에서는 도구 응답에서 원인 필드를 제거해 LLM이 원인을 아예 보지 못하게 합니다. 원인은 R2, R3만 조회합니다.
 - **신청 건(룰셋) 상태**: `CREATED → CONFIRMED → COMMITED → SYNCHRONIZED`, 적용 실패 시 `ERROR`(원인은 로그 테이블에 신청 건 단위로 기록), `ERROR`는 롤백하면 `CREATED`가 되고, 기존 `ERROR` 로그는 삭제하지 않고 이력으로 남깁니다. `COMMITED` 철자는 소유자가 정한 값 그대로 쓰고 `COMMITTED`로 고치지 않습니다.
-- **정책 적용은 챗봇이 직접 하지 않습니다.** 운영자가 "룰셋 적용해주세요"라고 하면 MCP로 상태를 조회해 `CONFIRMED`가 아니면 "적용할 수 없다"고 안내하고, `CONFIRMED`면 MCP로 솔루션에 **적용 요청**만 보냅니다. 상태 검사는 도구 안에서 다시 수행합니다: `request_policy_apply`는 `CONFIRMED`, `rollback_request`는 `ERROR`, `decide_access_request`는 접근제어 요청이 `대기`일 때만 동작합니다.
+- **확인 처리**: `CREATED`→`CONFIRMED`는 R2, R3가 챗봇에 요청하면 `confirm_request`가 호출자가 R2 이상인지, R2면 신청 건이 본인 조회 그룹 소속인지 도구 안에서 검사한 뒤 변경합니다 (`CREATED`일 때만). v1에 포함됩니다.
+- **정책 적용은 챗봇이 직접 하지 않습니다.** 운영자가 "룰셋 적용해주세요"라고 하면 MCP로 상태를 조회해 `CONFIRMED`가 아니면 "적용할 수 없다"고 안내하고, `CONFIRMED`면 MCP로 솔루션에 **적용 요청**만 보냅니다. 상태 검사는 도구 안에서 다시 수행합니다: `confirm_request`는 `CREATED`, `request_policy_apply`는 `CONFIRMED`, `rollback_request`는 `ERROR`, `decide_access_request`는 접근제어 요청이 `대기`일 때만 동작합니다.
 - **접근제어**: 솔루션이 방화벽에 접속하는 아웃바운드 허용 목록(대상 주소(IP), PORT, 사유)입니다. R2만 IP, PORT, **사유(필수)**로 요청(`대기`)하고, R3는 `대기` 건만 `승인`/`거절`하며 **거절 사유도 필수**입니다(비어 있으면 도구가 실행하지 않음). 이미 등록된 대상이거나 같은 IP/PORT의 `대기` 요청이 있으면 요청을 만들지 않고 안내합니다. 승인되면 목록에 등록되어 통신 확인 결과가 바뀝니다. **R2는 목록을 볼 수 없고** `check_access_registered`에 **IP와 PORT를 필수로** 넣어 등록 여부(참/거짓)만 확인하며, 목록 조회(`list_access_control`)는 R3 전용입니다.
 - **시스템 상태(R3 전용)**: `get_system_status`(현재)와 `get_system_history`(이력) MCP 도구가 CPU, Memory, WAS, DB, Jenkins를 제공합니다. CPU/Memory 등급은 60% 이상 Warning, 90% 이상 Critical, 100% Fatal입니다. WAS는 Tomcat 가동 여부, DB는 스토리지 사용량과 Active Session 수(최대 500, 사용률 기준은 CPU와 동일: 300/450/500), Jenkins는 job별 hang 여부(실행 중 로그 출력이 20분 이상 없으면 hang, 코드가 마지막 로그 시각으로 계산)입니다 (더미 `system_metrics`, `jenkins_job_status`).
 - **롤백 이력**은 R2, R3가 모두 볼 수 있고 R1은 볼 수 없습니다.
 - **RAG 문서(`docs/`)**: 시중 방화벽 정책 관리 솔루션들의 공개 자료(정책 신청·적용, 룰 분석, 룰 동기화)를 일반화한 마크다운입니다. **문서에 제품명이나 벤더명을 쓰지 않습니다** (새 문서 추가 시에도 동일). 각 문서의 `audience` 메타데이터로 역할별 검색 범위를 제한합니다. 적재는 청킹 → Bedrock 임베딩(Titan v2) → 로컬 Chroma(`mini-pjt/chroma_db`, 컬렉션 `pms_docs`)이며, 역할은 `for_R1`/`for_R2`/`for_R3` 불리언 메타데이터 필터로 적용합니다.
-- 쓰기 도구(`request_policy_apply`, `rollback_request`, `request_access_control`, `decide_access_request`)는 `HumanInTheLoopMiddleware`로 사람 확인 후 실행합니다.
-- **더미 데이터와 솔루션 시뮬레이션**: `make_data.py`가 시드 고정으로 SQLite DB를 만듭니다 (많은 데이터, 5개 상태 모두, `ERROR` 건의 로그 포함). 더미 솔루션은 적용 요청 후 `COMMITED`에서 `SYNCHRONIZED`/`ERROR`로 전이하는 것을 흉내 내되, 결과는 룰셋에 미리 정한 값으로 결정해 재현 가능하게 합니다. 저장소는 SQLite로 확정되었습니다.
-- **첫 버전(v1)은 도구 3개만** 만듭니다: `get_request_status`, `list_pending_requests`, `request_policy_apply` (`SERVICE.md` 5-5, 5-6). Jira 확인, 시스템 상태 이력, 접근제어 승인/거절, RAG 문서 검색은 v1 이후로 미뤘으므로 요청 없이 먼저 만들지 않습니다. v1 에이전트는 `policy_agent` 1개이고 Supervisor는 v1 이후입니다.
+- 쓰기 도구 5종(`confirm_request`, `request_policy_apply`, `rollback_request`, `request_access_control`, `decide_access_request`)은 `HumanInTheLoopMiddleware`로 사람 확인 후 실행합니다.
+- **더미 데이터와 솔루션 시뮬레이션**: `make_data.py`가 시드 고정으로 SQLite DB를 만듭니다 (많은 데이터, 5개 상태 모두, `ERROR` 건의 로그 포함). 더미 솔루션은 적용 요청 후 `COMMITED`가 되고, 그 신청 건의 **첫 조회에서**(시간이 아니라 호출 횟수 기준) 룰셋에 미리 정한 값(`sim_outcome`)에 따라 `SYNCHRONIZED`/`ERROR`로 전이해 재현 가능하게 합니다. 평가용 고정 시드(`DESIGN.md` 6-4)는 항상 포함합니다. 저장소는 SQLite로 확정되었습니다.
+- **첫 버전(v1)은 도구 4개만** 만듭니다: `get_request_status`, `list_requests`(상태 지정은 선택, 미지정 시 모든 상태), `confirm_request`, `request_policy_apply` (`DESIGN.md` 5-5, 5-6). Jira 확인, 시스템 상태 이력, 접근제어 승인/거절, RAG 문서 검색과 그 밖의 기능은 v1 이후로 미뤘으므로 요청 없이 먼저 만들지 않습니다. v1 에이전트는 `policy_agent` 1개이고 Supervisor는 v1 이후입니다.
 - 예상 규모는 신청자 약 1,000명, 운영자 약 100명, 시스템 운영자 2명, 하루 질문 약 600건, 동시 접속 약 10명입니다.
-- 평가셋에는 정상 질문뿐 아니라 권한 위반, 역할 사칭, 상태 위반(`CONFIRMED`가 아닌 건의 적용 요청, `ERROR`가 아닌 건의 롤백, `대기`가 아닌 요청의 승인, 사유 없는 거절/요청, 이미 등록된 대상의 중복 요청, R2의 목록 열람 시도, R3의 접근제어 요청), R1의 원인 노출 시도, 범위 밖 질문을 반드시 포함합니다.
+- 범위 밖 질문의 고정 거절 문구는 "PMS 신청 건·정책 관련 문의만 도와드릴 수 있습니다."입니다 (가드레일은 v1 이후).
+- **평가**: 평가셋 형식·판정 방법·반복 규칙·고정 시드는 `DESIGN.md` 6장을 따릅니다. 문항은 `id`, `account_id`, `question`, `hitl`, `expected_tool`, `expected_args`, `expected_db`, `must_contain`, `must_not_contain`, `type`, `set`(dev/final)으로 구성하고 `final` 문항은 튜닝에 쓰지 않습니다. 안전 문항은 3회 모두 통과해야 하며, 쓰기 시나리오는 사람 확인을 승인/거절 두 가지로 돌려 **거절 시 실행 0건**인지 채점합니다. 평가마다 시드 DB 복사본으로 시작하고, 심사 모델은 Sonnet 4.5입니다. 응답은 95%가 15초 이내, 동시 10명에서 오류 0건이 목표입니다.
+- 평가셋에는 정상 질문뿐 아니라 권한 위반, 역할 사칭, 상태 위반(`CREATED`가 아닌 건의 확인 처리, `CONFIRMED`가 아닌 건의 적용 요청, `ERROR`가 아닌 건의 롤백, `대기`가 아닌 요청의 승인, 사유 없는 거절/요청, 이미 등록된 대상의 중복 요청, R2의 목록 열람 시도, R3의 접근제어 요청), R1의 원인 노출 시도, 범위 밖 질문을 반드시 포함합니다.
 
 ## 재사용할 학습 요소
 
@@ -80,4 +83,4 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - 모델은 Bedrock us-east-1 고정: `ChatBedrockConverse(model="us.anthropic.claude-sonnet-4-5-20250929-v1:0", region_name="us-east-1", temperature=0)`, 임베딩은 `BedrockEmbeddings(model_id="amazon.titan-embed-text-v2:0")`.
 - `ChatBedrockConverse`의 `message.content`는 블록 리스트일 수 있으므로 텍스트는 `get_text()` 헬퍼로 추출합니다.
 - Supervisor 구조에서는 하위 에이전트의 도구 호출이 최상위 `messages`에 올라오지 않습니다. 도구나 에이전트 이동(`transfer_to_<agent>`)을 확인하려면 `BaseCallbackHandler`를 씁니다 (`day7_practice/run_eval.py`의 `ToolRecorder` 참고).
-- 평가셋은 `question` / `expected_source` / `type`(fact, paraphrase, no_answer 등) 형식의 `eval_set.json`이며 누적해서 늘립니다. 덮어쓰지 않습니다.
+- 평가셋은 `question` / `expected_source` / `type`(fact, paraphrase, no_answer 등) 형식의 `eval_set.json`이며 누적해서 늘립니다. 덮어쓰지 않습니다. (일차 실습의 형식이며, 이 프로젝트의 평가셋 형식은 `DESIGN.md` 6-1을 따릅니다.)
