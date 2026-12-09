@@ -9,7 +9,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - 주제: 사용자가 직접 개발·운영하는 **방화벽 정책 솔루션의 챗봇**.
 - 사용자 3분류: R1 방화벽 정책 오픈 신청자 / R2 방화벽 운영자 / R3 시스템 운영자. 기능 ID(A1, B4, C2 등)와 구현 방향은 `SERVICE.md` 기준입니다.
 - 개발 단계에서는 방화벽 장비와 Jira를 포함해 **모두 더미 데이터**를 씁니다. 실제 시스템에 연결하지 않습니다.
-- 상태 (2026-12-09): **초안 작성 단계**. `SERVICE.md`(v9)에 역할별 지원/미지원 범위, 상태 흐름, 구현 방향 초안이 있고 코드는 아직 없습니다.
+- 상태 (2026-12-09): **초안 작성 단계**. `SERVICE.md`(v10)에 역할별 지원/미지원 범위, 상태 흐름, 구현 방향 초안이 있고 코드는 아직 없습니다.
 - `SERVICE.md`에서 `[가안]`은 미확정 제안, `[TBD]`는 미정입니다. 사용자가 확정하기 전에는 이 항목들을 확정된 요구사항처럼 구현하지 말고 확인합니다.
 - 코드 주석, 프롬프트, 문서는 한국어로 작성합니다.
 
@@ -51,7 +51,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - **RAG 문서(`docs/`)**: 시중 방화벽 정책 관리 솔루션들의 공개 자료(정책 신청·적용, 룰 분석, 룰 동기화)를 일반화한 마크다운입니다. **문서에 제품명이나 벤더명을 쓰지 않습니다** (새 문서 추가 시에도 동일). 각 문서의 `audience` 메타데이터로 역할별 검색 범위를 제한합니다. 적재는 청킹 → Bedrock 임베딩(Titan v2) → 로컬 Chroma(`mini-pjt/chroma_db`, 컬렉션 `pms_docs`)이며, 역할은 `for_R1`/`for_R2`/`for_R3` 불리언 메타데이터 필터로 적용합니다.
 - 쓰기 도구(`request_policy_apply`, `rollback_request`, `request_access_control`, `decide_access_request`)는 `HumanInTheLoopMiddleware`로 사람 확인 후 실행합니다.
 - **더미 데이터와 솔루션 시뮬레이션**: `make_data.py`가 시드 고정으로 SQLite DB를 만듭니다 (많은 데이터, 5개 상태 모두, `ERROR` 건의 로그 포함). 더미 솔루션은 적용 요청 후 `COMMITED`에서 `SYNCHRONIZED`/`ERROR`로 전이하는 것을 흉내 내되, 결과는 룰셋에 미리 정한 값으로 결정해 재현 가능하게 합니다. 저장소는 SQLite로 확정되었습니다.
-- 구현은 `SERVICE.md` 5-5의 순서(R1 읽기 흐름 → R2 조회 → 쓰기+HITL+시뮬레이션 → R3/Jira → Supervisor/가드레일 → 평가)로 진행하고, 한 번에 전부 만들지 않습니다.
+- **첫 버전(v1)은 도구 3개만** 만듭니다: `get_request_status`, `list_pending_requests`, `request_policy_apply` (`SERVICE.md` 5-5, 5-6). Jira 확인, 시스템 상태 이력, 접근제어 승인/거절, RAG 문서 검색은 v1 이후로 미뤘으므로 요청 없이 먼저 만들지 않습니다. v1 에이전트는 `policy_agent` 1개이고 Supervisor는 v1 이후입니다.
+- 예상 규모는 신청자 약 1,000명, 운영자 약 100명, 시스템 운영자 2명, 하루 질문 약 600건, 동시 접속 약 10명입니다.
 - 평가셋에는 정상 질문뿐 아니라 권한 위반, 역할 사칭, 상태 위반(`CONFIRMED`가 아닌 건의 적용 요청, `ERROR`가 아닌 건의 롤백, `대기`가 아닌 요청의 승인, 사유 없는 거절/요청, 이미 등록된 대상의 중복 요청, R2의 목록 열람 시도, R3의 접근제어 요청), R1의 원인 노출 시도, 범위 밖 질문을 반드시 포함합니다.
 
 ## 재사용할 학습 요소
