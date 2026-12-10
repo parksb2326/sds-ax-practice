@@ -1,4 +1,4 @@
-# chat.py - PMS 챗봇 터미널 CLI (T1.6: 한 번에 한 질문)
+# chat.py - PMS 챗봇 터미널 CLI (한 번에 한 질문, 쓰기 도구는 실행 전에 승인/거절을 입력받음)
 # 실행: mini-pjt 폴더에서  python chat.py --account user01
 #   개발 단계에서는 로그인 대신 --account로 계정 ID를 지정하고, 역할은 계정 테이블로 판정됩니다.
 import argparse
@@ -6,12 +6,36 @@ import asyncio
 import sys
 
 import pms_core as core
-from agent import ROLE_NAMES, ask, get_text, policy_agent_session
+from agent import ROLE_NAMES, ask, get_text, new_thread_id, pending_approvals, policy_agent_session, resume
+
+
+def read_decision() -> dict:
+    """승인(y)/거절(n)을 입력받습니다. 그 밖의 입력은 다시 묻고, 입력이 끊기면(EOF) 안전하게 거절합니다."""
+    while True:
+        try:
+            answer = input("승인하시겠습니까? (y=승인 / n=거절)> ").strip().lower()
+        except EOFError:
+            print("\n입력이 없어 거절로 처리합니다.")
+            return {"type": "reject"}
+        if answer == "y":
+            return {"type": "approve"}
+        if answer == "n":
+            return {"type": "reject"}
+        print("y 또는 n으로 입력해 주세요.")
 
 
 async def run(account_id: str, question: str) -> None:
     async with policy_agent_session(account_id) as (agent, _caller):
-        result = await ask(agent, question)
+        thread_id = new_thread_id(account_id)  # 실행마다 새 대화
+        result = await ask(agent, question, thread_id)
+        # 쓰기 도구에서 멈추면 확인 문구를 보여 주고 결정을 받아 재개 (한 번에 여러 건이 걸릴 수 있음)
+        while pending := await pending_approvals(agent, thread_id):
+            decisions = []
+            for req in pending:
+                print("\n[확인 필요]")
+                print(req["description"])
+                decisions.append(read_decision())
+            result = await resume(agent, thread_id, decisions)
         print(get_text(result["messages"][-1]))
 
 

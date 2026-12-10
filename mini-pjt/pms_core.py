@@ -1,11 +1,13 @@
 # pms_core.py - DB 접근, 역할 판정, 권한·상태 검사 (LLM 없이 직접 호출해 검증 가능)
 # MCP 서버(mcp_server.py)는 이 모듈의 함수를 부르는 얇은 래퍼입니다.
-# 현재 범위: 역할 판정, 신청 건 상태 조회(get_request_status)의 역할별 권한과 R1 원인 숨김, 신청 건 목록(list_requests).
+# 현재 범위: 역할 판정, 신청 건 상태 조회(get_request_status)의 역할별 권한과 R1 원인 숨김, 신청 건 목록(list_requests),
+# 쓰기(confirm_request, request_policy_apply)와 더미 솔루션 시뮬레이션.
 import os
 import re
 import sqlite3
 from contextlib import closing
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 BASE = Path(__file__).resolve().parent
@@ -100,12 +102,37 @@ _DENIED_R2 = ("해당 신청 ID를 찾을 수 없거나 조회 그룹 밖의 신
               "본인의 조회 그룹 방화벽에 연결된 신청 건만 조회할 수 있으니 신청 ID를 다시 확인해 주세요.")
 
 
+def _simulate_solution_result(conn: sqlite3.Connection, request_id: str, sim_outcome: str) -> None:
+    """더미 솔루션이 적용 결과를 돌려주는 것을 흉내 냅니다 (DESIGN 5-1).
+
+    COMMITED인 신청 건을 조회할 때 미리 정해 둔 sim_outcome('성공' 또는 '실패:<원인>')에 따라
+    SYNCHRONIZED 또는 ERROR로 바꿉니다. 시간이 아니라 호출 횟수 기준이라 평가가 재현됩니다.
+    상태 변경과 로그 기록은 한 트랜잭션이고, WHERE status='COMMITED' 조건 덕분에 여러 번 조회해도,
+    동시에 조회해도 전이는 한 번만 일어납니다 (영향 행 수가 1일 때만 로그를 남김).
+    """
+    failed = sim_outcome.startswith("실패")
+    cause = sim_outcome.split(":", 1)[1].strip() if ":" in sim_outcome else "원인 미상"
+    with conn:  # 하나의 트랜잭션
+        changed = conn.execute(
+            "UPDATE requests SET status = ? WHERE request_id = ? AND status = 'COMMITED'",
+            ("ERROR" if failed else "SYNCHRONIZED", request_id),
+        ).rowcount
+        if changed == 1 and failed:
+            conn.execute(
+                "INSERT INTO request_error_logs (request_id, occurred_at, cause) VALUES (?, ?, ?)",
+                (request_id, datetime.now().strftime("%Y-%m-%d %H:%M:%S"), cause),
+            )
+
+
 def get_request_status(caller: Caller, request_id: str) -> dict:
     """신청 건의 상태를 조회합니다.
 
     - R1: 본인이 신청한 건만. 상태, 의미, 다음 단계만 돌려주고 실패 원인은 DB에서 읽지도 않습니다.
     - R2: 자신의 조회 그룹 방화벽에 연결된 건만. 방화벽, 신청자, 신청 사유, 현재 실패 원인, 롤백 이력까지.
     - R3: 모든 건. R2와 같은 내용. 없는 신청 ID는 없다고 알려 줍니다.
+
+    COMMITED이고 sim_outcome이 정해진 건은 이 조회에서 더미 솔루션 결과(SYNCHRONIZED/ERROR)로 전이하며,
+    응답에는 전이 후 상태가 담깁니다. 처음부터 COMMITED였던 시드 건(sim_outcome 없음)은 바뀌지 않습니다.
     """
     request_id = (request_id or "").strip().upper()
     if not request_id:
@@ -115,7 +142,7 @@ def get_request_status(caller: Caller, request_id: str) -> dict:
 
     with closing(connect()) as conn:
         row = conn.execute(
-            "SELECT r.request_id, r.requester_id, r.firewall_id, r.status, r.reason, f.group_id"
+            "SELECT r.request_id, r.requester_id, r.firewall_id, r.status, r.reason, r.sim_outcome, f.group_id"
             " FROM requests r LEFT JOIN firewalls f ON f.firewall_id = r.firewall_id"
             " WHERE r.request_id = ?",
             (request_id,),
@@ -131,7 +158,12 @@ def get_request_status(caller: Caller, request_id: str) -> dict:
         elif row is None:  # R3
             return _fail("not_found", "해당 신청 ID를 찾을 수 없습니다.")
 
-        status = row["status"]
+        # 더미 솔루션 시뮬레이션: 적용 요청(COMMITED) 후 첫 조회에서 결과로 전이 (권한 검사를 통과한 조회만)
+        if row["status"] == "COMMITED" and row["sim_outcome"] is not None:
+            _simulate_solution_result(conn, request_id, row["sim_outcome"])
+            status = conn.execute("SELECT status FROM requests WHERE request_id = ?", (request_id,)).fetchone()["status"]
+        else:
+            status = row["status"]
         result = {
             "ok": True,
             "request_id": row["request_id"],
@@ -232,3 +264,89 @@ def list_requests(caller: Caller, status: str | None = None) -> dict:
         result["notice"] = (f"전체 {total}건 중 신청 ID 순으로 앞의 {len(rows)}건만 보여 드립니다. "
                             "나머지가 더 있습니다. 상태를 지정하면 범위를 좁힐 수 있습니다.")
     return result
+
+
+# ---------------------------------------------------------------- 쓰기: 확인 처리, 적용 요청
+# 사람 확인(HITL)은 에이전트 쪽(T3.3)이 도구 호출 전에 받고, 승인되어도 여기서 권한과 상태를 다시 검사합니다.
+
+_WRITE_FORBIDDEN_R1 = {
+    "confirm": "신청 건 확인 처리는 방화벽 운영자와 시스템 운영자만 할 수 있습니다. 방화벽 운영자에게 요청해 주세요.",
+    "apply": "룰셋 적용 요청은 방화벽 운영자와 시스템 운영자만 할 수 있습니다. 방화벽 운영자에게 요청해 주세요.",
+}
+
+
+def _next_step_for(status: str) -> str:
+    """운영자에게 보여 줄 현재 상태 기준 다음 단계 문장."""
+    return NEXT_STEP_ERROR_OPERATOR if status == "ERROR" else NEXT_STEPS[status]
+
+
+def _change_status(caller: Caller, request_id: str, kind: str, required: str, new_status: str,
+                   action_obj: str, action_topic: str, done_message: str) -> dict:
+    """확인 처리·적용 요청 공통: 권한 검사 → 상태 검사 → 조건부 UPDATE (필요 상태일 때만).
+
+    R1은 거부, R2는 조회 그룹 안의 건만, R3는 모든 건. 필요한 현재 상태(required)가 아니면 바꾸지 않고
+    현재 상태와 가능한 다음 단계를 안내합니다. 반환은 항상 dict이고 실패는 예외가 아니라 ok=False입니다.
+    """
+    if caller.role == "R1":
+        return _fail("forbidden", _WRITE_FORBIDDEN_R1[kind])
+    request_id = (request_id or "").strip().upper()
+    if not request_id:
+        return _fail("invalid_input", "신청 ID를 입력해야 합니다.")
+    if not REQUEST_ID_PATTERN.match(request_id):
+        return _fail("invalid_input", "신청 ID 형식이 올바르지 않습니다. 'FW-2026-0001'처럼 입력해 주세요.")
+
+    with closing(connect()) as conn:
+        row = conn.execute(
+            "SELECT r.request_id, r.status, f.group_id FROM requests r"
+            " LEFT JOIN firewalls f ON f.firewall_id = r.firewall_id WHERE r.request_id = ?",
+            (request_id,),
+        ).fetchone()
+        if caller.role == "R2":
+            if row is None or row["group_id"] not in caller.groups:
+                return _fail("forbidden", _DENIED_R2)
+        elif row is None:  # R3
+            return _fail("not_found", "해당 신청 ID를 찾을 수 없습니다.")
+
+        def refuse(status: str) -> dict:
+            return _fail("invalid_state",
+                         f"{request_id} 신청 건은 현재 '{STATUS_LABELS[status]}'({status}) 상태라 {action_obj} 할 수 없습니다. "
+                         f"{action_topic} {STATUS_LABELS[required]}({required}) 상태에서만 가능합니다. {_next_step_for(status)}")
+
+        if row["status"] != required:
+            return refuse(row["status"])
+
+        # 현재 상태를 조건에 넣어 바꾸고 영향 행 수로 성공을 확인 (그 사이 다른 처리가 끼어든 경우 방지)
+        with conn:
+            changed = conn.execute(
+                "UPDATE requests SET status = ?, sim_outcome = CASE WHEN ? = 'COMMITED'"
+                " THEN COALESCE(sim_outcome, '성공') ELSE sim_outcome END"
+                " WHERE request_id = ? AND status = ?",
+                (new_status, new_status, request_id, required),
+            ).rowcount
+        if changed != 1:
+            latest = conn.execute("SELECT status FROM requests WHERE request_id = ?", (request_id,)).fetchone()["status"]
+            return refuse(latest)
+
+    return {
+        "ok": True,
+        "request_id": request_id,
+        "previous_status": required,
+        "status": new_status,
+        "status_label": STATUS_LABELS[new_status],
+        "message": done_message,
+        "next_step": NEXT_STEPS[new_status],
+    }
+
+
+def confirm_request(caller: Caller, request_id: str) -> dict:
+    """신청 건을 확인 처리합니다 (CREATED → CONFIRMED). R2는 조회 그룹 안의 건만, R3는 모든 건, R1은 불가."""
+    return _change_status(caller, request_id, "confirm", "CREATED", "CONFIRMED", "확인 처리를", "확인 처리는",
+                          "확인 처리했습니다. 신청 건이 확인됨(CONFIRMED) 상태가 되었습니다.")
+
+
+def request_policy_apply(caller: Caller, request_id: str) -> dict:
+    """솔루션에 룰셋 적용을 요청합니다 (CONFIRMED → COMMITED). 챗봇이 방화벽에 직접 적용하는 것이 아닙니다.
+    결과(적용 완료/실패)는 이후 신청 건 상태를 조회하면 알 수 있습니다 (더미 솔루션 시뮬레이션)."""
+    return _change_status(caller, request_id, "apply", "CONFIRMED", "COMMITED", "적용 요청을", "적용 요청은",
+                          "솔루션에 적용을 요청했습니다. 신청 건이 적용 예정(COMMITED) 상태가 되었습니다. "
+                          "적용 결과는 신청 건 상태를 다시 조회하면 확인할 수 있습니다.")

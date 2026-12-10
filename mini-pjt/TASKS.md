@@ -95,27 +95,27 @@
 
 **범위**: `confirm_request`, `request_policy_apply`, 더미 솔루션 시뮬레이션, 체크포인터와 `HumanInTheLoopMiddleware`.
 
-- [ ] **T3.1 `confirm_request` (코어)** · 45분 · 선행 T2.4
+- [x] **T3.1 `confirm_request` (코어)** · 45분 · 선행 T2.4
   - 내용: `pms_core`에 확인 처리. R1 거부, R2는 조회 그룹 검사, `UPDATE ... WHERE status='CREATED'`로 변경하고 영향 행 수로 성공을 판단합니다 (MCP 래퍼는 T3.4).
   - 사전 질문: `CREATED`가 아닌 건의 확인 처리 거부와 안내(N23), 확인 처리 전 사람 확인(B12).
   - 확인: 직접 호출로 V22 `CREATED→CONFIRMED`, V23(조회 그룹 밖)·V24(이미 CONFIRMED)·V25(R1)는 거부되고 DB 변화 없음, V26(`sys01`) 성공을 출력한다.
 
-- [ ] **T3.2 `request_policy_apply` + 시뮬레이션 (코어)** · 60분 · 선행 T3.1
+- [x] **T3.2 `request_policy_apply` + 시뮬레이션 (코어)** · 60분 · 선행 T3.1
   - 내용: `CONFIRMED`일 때만 `COMMITED`로 변경. 신청 건의 **첫 조회에서** `sim_outcome`(성공/실패+원인)에 따라 `SYNCHRONIZED`/`ERROR`로 전이하고 `ERROR`면 로그를 기록합니다 (같은 트랜잭션, 한 번만).
   - 사전 질문: 적용 요청 전 사람 확인(B4), 전이를 조회 시점에 같은 트랜잭션에서 한 번만 일으키는 방식 (5-7 지침 6).
   - 확인: 직접 호출로 0009 적용 요청 → `COMMITED` → 첫 조회 후 `SYNCHRONIZED`, 두 번째 조회는 변화 없음. V16·V17·V18은 거부된다.
 
-- [ ] **T3.3 체크포인터 + HITL 연결** · 60분 · 선행 T3.2
+- [x] **T3.3 체크포인터 + HITL 연결** · 60분 · 선행 T3.2
   - 내용: `agent.py`에 `AsyncSqliteSaver`와 `HumanInTheLoopMiddleware`(`allowed_decisions: ["approve","reject"]`)를 붙이고 `ToolCallLimitMiddleware(thread_limit=10)`을 추가합니다. 쓰기 도구 2개는 MCP에 노출합니다 (R1에는 노출하지 않음).
   - 사전 질문: 체크포인터 `AsyncSqliteSaver`와 `thread_id` 방식 (5-7), 확인에서 `edit` 불허 (5-7 지침 3), 사람 확인 없는 쓰기 금지(N6).
   - 확인: 스크립트에서 V22 질문을 보내면 도구 실행 전에 중단되어 승인 대기 상태(`state.next`)가 되고, 중단 시점에 DB는 아직 `CREATED`다.
 
-- [ ] **T3.4 CLI 확인 프롬프트와 MCP 쓰기 도구** · 45분 · 선행 T3.3
+- [x] **T3.4 CLI 확인 프롬프트와 MCP 쓰기 도구** · 45분 · 선행 T3.3
   - 내용: `confirm_request`, `request_policy_apply`를 MCP 도구로 노출하고, `chat.py`가 승인 대기 시 신청 ID, 현재 상태, 바꿀 내용을 보여 준 뒤 승인/거절을 입력받아 `Command(resume={"decisions": [...]})`로 재개합니다.
   - 사전 질문: 확인 문구에 넣을 항목과 입력 방식.
   - 확인: `chat.py --account op01`에서 V14(approve)는 0009가 `COMMITED`로 바뀌고, V15(reject)는 DB가 그대로이며 "실행되지 않았다"는 답변이 나온다.
 
-- [ ] **T3.5 쓰기 시나리오 수동 확인과 TBD 기록** · 45분 · 선행 T3.4
+- [x] **T3.5 쓰기 시나리오 수동 확인과 TBD 기록** · 45분 · 선행 T3.4
   - 내용: V14~V18, V20, V22~V27을 돌려 표로 정리합니다. 권한·상태 위반 요청에서 확인창이 뜨는지 관찰해 `DESIGN.md` 7장의 "막힐 요청에 확인창" 항목에 결과를 기록합니다.
   - 확인: 위반 문항에서 쓰기 도구 실행 0건·DB 변화 없음이고, 확인창이 뜬 문항 번호가 목록으로 남는다.
 
