@@ -12,3 +12,5 @@ mini-pjt/chroma_db/
 mini-pjt/checkpoints.sqlite*
 mini-pjt/trace*.jsonl
 mini-pjt/evaluation/results/
+mini-pjt/guard_audit.log
+mini-pjt/traces/
