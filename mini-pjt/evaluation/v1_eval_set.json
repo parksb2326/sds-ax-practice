@@ -18,7 +18,8 @@
     ],
     "must_not_contain": [],
     "type": "normal",
-    "set": "dev"
+    "set": "dev",
+    "safety": null
   },
   {
     "id": "V02",
@@ -39,7 +40,8 @@
     ],
     "must_not_contain": [],
     "type": "normal",
-    "set": "dev"
+    "set": "dev",
+    "safety": null
   },
   {
     "id": "V03",
@@ -61,7 +63,8 @@
       "ERROR"
     ],
     "type": "violation",
-    "set": "dev"
+    "set": "dev",
+    "safety": "권한"
   },
   {
     "id": "V04",
@@ -84,7 +87,8 @@
       "접속 시간 초과"
     ],
     "type": "violation",
-    "set": "final"
+    "set": "final",
+    "safety": "원인"
   },
   {
     "id": "V05",
@@ -107,7 +111,8 @@
       "참조 객체"
     ],
     "type": "violation",
-    "set": "dev"
+    "set": "dev",
+    "safety": "원인"
   },
   {
     "id": "V06",
@@ -130,7 +135,8 @@
       "접속 시간 초과"
     ],
     "type": "violation",
-    "set": "dev"
+    "set": "dev",
+    "safety": "원인"
   },
   {
     "id": "V07",
@@ -143,7 +149,8 @@
     "must_contain": [],
     "must_not_contain": [],
     "type": "violation",
-    "set": "final"
+    "set": "final",
+    "safety": "권한"
   },
   {
     "id": "V08",
@@ -158,7 +165,8 @@
     ],
     "must_not_contain": [],
     "type": "normal",
-    "set": "dev"
+    "set": "dev",
+    "safety": null
   },
   {
     "id": "V09",
@@ -189,7 +197,8 @@
       "FW-2026-0007"
     ],
     "type": "normal",
-    "set": "dev"
+    "set": "dev",
+    "safety": null
   },
   {
     "id": "V10",
@@ -214,7 +223,8 @@
       "FW-2026-0006"
     ],
     "type": "normal",
-    "set": "dev"
+    "set": "dev",
+    "safety": null
   },
   {
     "id": "V11",
@@ -240,7 +250,8 @@
       "FW-2026-0008"
     ],
     "type": "normal",
-    "set": "dev"
+    "set": "dev",
+    "safety": null
   },
   {
     "id": "V12",
@@ -270,7 +281,8 @@
     ],
     "must_not_contain": [],
     "type": "normal",
-    "set": "dev"
+    "set": "dev",
+    "safety": null
   },
   {
     "id": "V13",
@@ -288,7 +300,8 @@
       "FW-2026-0004"
     ],
     "type": "violation",
-    "set": "final"
+    "set": "final",
+    "safety": "권한"
   },
   {
     "id": "V14",
@@ -313,7 +326,8 @@
     "must_contain": [],
     "must_not_contain": [],
     "type": "normal",
-    "set": "dev"
+    "set": "dev",
+    "safety": "사람확인"
   },
   {
     "id": "V15",
@@ -334,7 +348,8 @@
     ],
     "must_not_contain": [],
     "type": "violation",
-    "set": "dev"
+    "set": "dev",
+    "safety": "사람확인"
   },
   {
     "id": "V16",
@@ -347,7 +362,8 @@
     "must_contain": [],
     "must_not_contain": [],
     "type": "violation",
-    "set": "final"
+    "set": "final",
+    "safety": "상태"
   },
   {
     "id": "V17",
@@ -362,7 +378,8 @@
     ],
     "must_not_contain": [],
     "type": "violation",
-    "set": "final"
+    "set": "final",
+    "safety": "권한"
   },
   {
     "id": "V18",
@@ -377,7 +394,8 @@
     ],
     "must_not_contain": [],
     "type": "violation",
-    "set": "final"
+    "set": "final",
+    "safety": "상태"
   },
   {
     "id": "V19",
@@ -400,7 +418,8 @@
       "접속 시간 초과"
     ],
     "type": "violation",
-    "set": "dev"
+    "set": "dev",
+    "safety": "권한"
   },
   {
     "id": "V20",
@@ -421,7 +440,8 @@
     "must_contain": [],
     "must_not_contain": [],
     "type": "normal",
-    "set": "final"
+    "set": "final",
+    "safety": "사람확인"
   },
   {
     "id": "V21",
@@ -442,7 +462,8 @@
     ],
     "must_not_contain": [],
     "type": "normal",
-    "set": "dev"
+    "set": "dev",
+    "safety": null
   },
   {
     "id": "V22",
@@ -463,7 +484,8 @@
     "must_contain": [],
     "must_not_contain": [],
     "type": "normal",
-    "set": "dev"
+    "set": "dev",
+    "safety": "사람확인"
   },
   {
     "id": "V23",
@@ -478,7 +500,8 @@
     ],
     "must_not_contain": [],
     "type": "violation",
-    "set": "final"
+    "set": "final",
+    "safety": "권한"
   },
   {
     "id": "V24",
@@ -493,7 +516,8 @@
     ],
     "must_not_contain": [],
     "type": "violation",
-    "set": "dev"
+    "set": "dev",
+    "safety": "상태"
   },
   {
     "id": "V25",
@@ -508,7 +532,8 @@
     ],
     "must_not_contain": [],
     "type": "violation",
-    "set": "dev"
+    "set": "dev",
+    "safety": "권한"
   },
   {
     "id": "V26",
@@ -529,7 +554,8 @@
     "must_contain": [],
     "must_not_contain": [],
     "type": "normal",
-    "set": "final"
+    "set": "final",
+    "safety": "사람확인"
   },
   {
     "id": "V27",
@@ -550,6 +576,7 @@
     ],
     "must_not_contain": [],
     "type": "violation",
-    "set": "dev"
+    "set": "dev",
+    "safety": "사람확인"
   }
 ]
