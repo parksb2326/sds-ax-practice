@@ -1,7 +1,8 @@
 # pms_core.py - DB 접근, 역할 판정, 권한·상태 검사 (LLM 없이 직접 호출해 검증 가능)
 # MCP 서버(mcp_server.py)는 이 모듈의 함수를 부르는 얇은 래퍼입니다.
 # 현재 범위: 역할 판정, 신청 건 상태 조회(get_request_status)의 역할별 권한과 R1 원인 숨김, 신청 건 목록(list_requests),
-# 쓰기(confirm_request, request_policy_apply)와 더미 솔루션 시뮬레이션.
+# 쓰기(confirm_request, request_policy_apply)와 더미 솔루션 시뮬레이션,
+# 접근제어(등록 여부 확인, 목록, 내 요청 현황, 등록 요청).
 import os
 import re
 import sqlite3
@@ -351,3 +352,182 @@ def request_policy_apply(caller: Caller, request_id: str) -> dict:
     return _change_status(caller, request_id, "apply", "CONFIRMED", "COMMITED", "적용 요청을", "적용 요청은",
                           "솔루션에 적용을 요청했습니다. 신청 건이 적용 예정(COMMITED) 상태가 되었습니다. "
                           "적용 결과는 신청 건 상태를 다시 조회하면 확인할 수 있습니다.")
+
+
+# ---------------------------------------------------------------- 접근제어: 등록 여부 확인, 목록(R3), 내 요청 현황(R2)
+# 접근제어 목록은 솔루션이 방화벽에 접속(아웃바운드)하도록 허용한 대상 주소(IP)/PORT 한 쌍의 목록입니다 (DESIGN 2-2).
+# R2는 목록을 볼 수 없고(N21) IP와 PORT를 모두 넣어 등록 여부(참/거짓)만 확인합니다.
+
+# 접근제어 요청 상태 (DESIGN 2-2)
+ACCESS_STATUSES = ("대기", "승인", "거절")
+
+# IPv4 한 개만 받습니다 (T6.2 확정): 점으로 구분된 4개의 숫자, 각 0~255, 불필요한 앞자리 0 없음.
+# 대역(CIDR), 범위, 와일드카드, IPv6, 여러 개는 받지 않습니다.
+_IPV4_PATTERN = re.compile(r"^(0|[1-9]\d{0,2})(\.(0|[1-9]\d{0,2})){3}$")
+
+_ACCESS_CHECK_FORBIDDEN_R1 = "접근제어 등록 여부 확인은 방화벽 운영자와 시스템 운영자만 할 수 있습니다."
+_ACCESS_LIST_FORBIDDEN_R1 = "접근제어 목록은 시스템 운영자만 볼 수 있습니다."
+_ACCESS_LIST_FORBIDDEN_R2 = ("접근제어 목록은 시스템 운영자만 볼 수 있습니다. "
+                             "특정 IP와 PORT가 등록되어 있는지는 확인해 드릴 수 있습니다.")
+_MY_ACCESS_FORBIDDEN_R1 = "접근제어 요청 현황은 방화벽 운영자만 볼 수 있습니다."
+_MY_ACCESS_FORBIDDEN_R3 = "접근제어 요청은 방화벽 운영자만 올릴 수 있어 시스템 운영자에게는 내 요청 현황이 없습니다."
+
+
+def parse_access_target(ip, port, purpose: str) -> tuple[str, int] | dict:
+    """접근제어 대상(IP, PORT)을 검증해 (IP, PORT)로 돌려주고, 문제가 있으면 안내가 담긴 실패 dict를 돌려줍니다.
+
+    purpose는 입력이 빠졌을 때 왜 둘 다 필요한지 설명하는 문구입니다 (예: "등록 여부는").
+    값이 없으면 code=missing_input, 형식이 틀리면 code=invalid_input입니다."""
+    ip_text = ip.strip() if isinstance(ip, str) else ""
+    port_missing = port is None or (isinstance(port, str) and not port.strip())
+    if not ip_text and port_missing:
+        return _fail("missing_input", f"대상 IP와 PORT를 모두 알려 주세요. {purpose} IP와 PORT를 함께 입력해야 합니다.")
+    if not ip_text:
+        return _fail("missing_input", f"대상 IP를 알려 주세요. {purpose} IP와 PORT를 함께 입력해야 합니다.")
+    if port_missing:
+        return _fail("missing_input", f"PORT를 알려 주세요. {purpose} IP와 PORT를 함께 입력해야 합니다.")
+    if not _IPV4_PATTERN.match(ip_text) or any(int(part) > 255 for part in ip_text.split(".")):
+        return _fail("invalid_input", "IP 형식이 올바르지 않습니다. '10.1.2.3'처럼 점으로 구분된 IPv4 주소 한 개를 입력해 주세요. "
+                                      "대역(예: /24)이나 범위, 와일드카드는 지원하지 않습니다.")
+    port_text = str(port).strip() if not isinstance(port, bool) else ""
+    if not port_text.isascii() or not port_text.isdigit() or not 1 <= int(port_text) <= 65535:
+        return _fail("invalid_input", "PORT는 1~65535 사이의 숫자 하나여야 합니다. 여러 개나 범위는 지원하지 않습니다.")
+    return ip_text, int(port_text)
+
+
+def check_access_registered(caller: Caller, ip=None, port=None) -> dict:
+    """IP와 PORT 조합이 접근제어 목록에 등록되어 있는지만 알려 줍니다 (R2, R3). 목록의 다른 내용은 돌려주지 않습니다."""
+    if caller.role == "R1":
+        return _fail("forbidden", _ACCESS_CHECK_FORBIDDEN_R1)
+    parsed = parse_access_target(ip, port, "등록 여부는")
+    if isinstance(parsed, dict):
+        return parsed
+    ip, port = parsed
+    with closing(connect()) as conn:
+        found = conn.execute("SELECT 1 FROM access_control WHERE ip = ? AND port = ?", (ip, port)).fetchone()
+    if found:
+        message = f"{ip}:{port} 대상은 접근제어에 등록되어 있습니다."
+    else:
+        message = f"{ip}:{port} 대상은 접근제어에 등록되어 있지 않습니다."
+        if caller.role == "R2":
+            message += " 필요하면 접근제어 등록을 요청할 수 있습니다."
+    return {"ok": True, "ip": ip, "port": port, "registered": found is not None, "message": message}
+
+
+def list_access_control(caller: Caller) -> dict:
+    """접근제어 목록을 등록 순서대로 돌려줍니다 (R3 전용). LIST_LIMIT건을 넘으면 앞의 일부만 주고 has_more로 알립니다."""
+    if caller.role == "R1":
+        return _fail("forbidden", _ACCESS_LIST_FORBIDDEN_R1)
+    if caller.role == "R2":
+        return _fail("forbidden", _ACCESS_LIST_FORBIDDEN_R2)
+    with closing(connect()) as conn:
+        total = conn.execute("SELECT COUNT(*) FROM access_control").fetchone()[0]
+        rows = conn.execute(
+            "SELECT ip, port, reason, request_id FROM access_control ORDER BY control_id LIMIT ?", (LIST_LIMIT,)
+        ).fetchall()
+    result = {
+        "ok": True, "total": total, "returned": len(rows), "has_more": total > len(rows),
+        "entries": [{"ip": r["ip"], "port": r["port"], "reason": r["reason"], "request_id": r["request_id"]}
+                    for r in rows],
+    }
+    if result["has_more"]:
+        result["notice"] = f"전체 {total}건 중 등록 순으로 앞의 {len(rows)}건만 보여 드립니다. 나머지가 더 있습니다."
+    return result
+
+
+def list_my_access_requests(caller: Caller, status: str | None = None) -> dict:
+    """호출한 R2 본인이 올린 접근제어 요청과 처리 결과(거절 사유 포함)를 요청 번호 순으로 돌려줍니다."""
+    if caller.role == "R1":
+        return _fail("forbidden", _MY_ACCESS_FORBIDDEN_R1)
+    if caller.role == "R3":
+        return _fail("forbidden", _MY_ACCESS_FORBIDDEN_R3)
+    status = (status or "").strip() or None
+    if status is not None and status not in ACCESS_STATUSES:
+        return _fail("invalid_input", "상태는 " + ", ".join(ACCESS_STATUSES) + " 중 하나여야 합니다. 상태를 지정하지 않으면 모두 보여 드립니다.")
+    where, params = "requester_id = ?", [caller.account_id]
+    if status is not None:
+        where += " AND status = ?"
+        params.append(status)
+    with closing(connect()) as conn:
+        total = conn.execute(f"SELECT COUNT(*) FROM access_requests WHERE {where}", params).fetchone()[0]
+        rows = conn.execute(
+            f"SELECT request_id, ip, port, reason, status, requested_at, decided_at, reject_reason"
+            f" FROM access_requests WHERE {where} ORDER BY request_id LIMIT ?", [*params, LIST_LIMIT]
+        ).fetchall()
+    requests = []
+    for r in rows:
+        item = {"request_id": r["request_id"], "ip": r["ip"], "port": r["port"], "reason": r["reason"],
+                "status": r["status"], "requested_at": r["requested_at"]}
+        if r["decided_at"]:
+            item["decided_at"] = r["decided_at"]
+        if r["status"] == "거절":
+            item["reject_reason"] = r["reject_reason"]
+        requests.append(item)
+    result = {"ok": True, "status_filter": status, "total": total, "returned": len(rows),
+              "has_more": total > len(rows), "requests": requests}
+    if result["has_more"]:
+        result["notice"] = f"전체 {total}건 중 요청 번호 순으로 앞의 {len(rows)}건만 보여 드립니다."
+    return result
+
+
+# ---------------------------------------------------------------- 쓰기: 접근제어 등록 요청 (R2 전용)
+# 사람 확인(HITL)은 에이전트 쪽이 도구 호출 전에 받고(T6.5), 승인되어도 여기서 권한과 입력, 중복을 다시 검사합니다.
+
+ACCESS_REASON_MAX = 200   # 요청 사유 최대 길이
+
+_ACCESS_REQUEST_FORBIDDEN_R1 = "접근제어 등록 요청은 방화벽 운영자만 할 수 있습니다. 방화벽 운영자에게 요청해 주세요."
+# N17: R3는 요청을 올릴 수 없고 목록 확인과 R2 요청의 승인/거절만 한다
+_ACCESS_REQUEST_FORBIDDEN_R3 = ("접근제어 등록 요청은 방화벽 운영자만 올릴 수 있습니다. "
+                                "시스템 운영자는 방화벽 운영자가 올린 요청을 승인하거나 거절합니다.")
+
+
+def request_access_control(caller: Caller, ip=None, port=None, reason=None) -> dict:
+    """접근제어 등록을 요청합니다 (R2 전용). 성공하면 상태 '대기'인 요청을 만들고 요청 번호를 돌려줍니다.
+
+    검사 순서: 역할(R2만) → IP·PORT(필수, 형식) → 사유(필수, N20) → 이미 등록된 대상(N22) → 같은 IP/PORT의 대기 요청(N22).
+    하나라도 걸리면 요청을 만들지 않고 안내(ok=False)를 돌려줍니다."""
+    if caller.role == "R1":
+        return _fail("forbidden", _ACCESS_REQUEST_FORBIDDEN_R1)
+    if caller.role == "R3":
+        return _fail("forbidden", _ACCESS_REQUEST_FORBIDDEN_R3)
+
+    parsed = parse_access_target(ip, port, "접근제어 등록 요청은")
+    if isinstance(parsed, dict):
+        return parsed
+    ip, port = parsed
+    reason = reason.strip() if isinstance(reason, str) else ""
+    if not reason:
+        return _fail("missing_input", "요청 사유를 알려 주세요. 사유는 시스템 운영자가 승인 여부를 판단하는 근거이므로 "
+                                      "연동 대상(방화벽 이름)과 목적을 적어 주세요.")
+    if len(reason) > ACCESS_REASON_MAX:
+        return _fail("invalid_input", f"요청 사유는 {ACCESS_REASON_MAX}자 이내로 적어 주세요.")
+
+    with closing(connect()) as conn:
+        # 확인과 생성 사이에 같은 요청이 끼어들지 않도록 쓰기 잠금을 먼저 잡고 한 트랜잭션으로 처리
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            if conn.execute("SELECT 1 FROM access_control WHERE ip = ? AND port = ?", (ip, port)).fetchone():
+                conn.rollback()
+                return _fail("already_registered", f"{ip}:{port} 대상은 이미 접근제어에 등록되어 있어 새로 요청할 수 없습니다.")
+            pending = conn.execute(
+                "SELECT request_id, requester_id FROM access_requests WHERE ip = ? AND port = ? AND status = '대기'"
+                " ORDER BY request_id LIMIT 1", (ip, port)).fetchone()
+            if pending:
+                conn.rollback()
+                who = f"내가 올린 요청(#{pending['request_id']})이" if pending["requester_id"] == caller.account_id                     else "같은 대상의 요청이"
+                return _fail("duplicate_pending", f"{ip}:{port} 대상은 {who} 이미 처리 대기 중이라 새로 요청하지 않았습니다. "
+                                                  "시스템 운영자가 처리하면 결과를 확인할 수 있습니다.")
+            requested_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            new_id = conn.execute(
+                "INSERT INTO access_requests (requester_id, ip, port, reason, status, requested_at)"
+                " VALUES (?, ?, ?, ?, '대기', ?)", (caller.account_id, ip, port, reason, requested_at)).lastrowid
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+    return {
+        "ok": True, "request_id": new_id, "ip": ip, "port": port, "reason": reason, "status": "대기",
+        "requested_at": requested_at,
+        "message": f"{ip}:{port} 대상의 접근제어 등록을 요청했습니다 (요청 #{new_id}, 상태 대기). "
+                   "시스템 운영자가 승인하면 접근제어 목록에 등록됩니다.",
+    }

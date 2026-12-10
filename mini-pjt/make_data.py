@@ -66,11 +66,38 @@ CREATE TABLE request_error_logs (
     rolled_back_by TEXT                                    -- 롤백한 계정 (admin_accounts.account_id, 논리 FK)
 );
 
+-- 솔루션 접근제어 목록(아웃바운드 허용). 대상 주소(IP)/PORT 한 쌍이 한 행이다. 목록에 있어야 솔루션이 방화벽에 접속할 수 있다.
+CREATE TABLE access_control (
+    control_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ip         TEXT NOT NULL,
+    port       INTEGER NOT NULL CHECK (port BETWEEN 1 AND 65535),
+    reason     TEXT NOT NULL,
+    request_id INTEGER,                                    -- 요청 승인으로 등록된 경우 access_requests.request_id (논리 FK)
+    UNIQUE (ip, port)
+);
+
+-- 접근제어 요청(R2가 올리고 R3가 승인/거절). 거절이면 거절 사유가 반드시 있다.
+CREATE TABLE access_requests (
+    request_id    INTEGER PRIMARY KEY AUTOINCREMENT,
+    requester_id  TEXT NOT NULL,                           -- admin_accounts.account_id (논리 FK, R2)
+    ip            TEXT NOT NULL,
+    port          INTEGER NOT NULL CHECK (port BETWEEN 1 AND 65535),
+    reason        TEXT NOT NULL CHECK (reason != ''),
+    status        TEXT NOT NULL CHECK (status IN ('대기', '승인', '거절')),
+    requested_at  TEXT NOT NULL,
+    decided_by    TEXT,                                    -- 처리한 R3 계정 (admin_accounts.account_id, 논리 FK)
+    decided_at    TEXT,
+    reject_reason TEXT,
+    CHECK (status != '거절' OR (reject_reason IS NOT NULL AND reject_reason != ''))
+);
+
 -- 논리 FK로 조인·조회하는 컬럼의 인덱스 (SQLite는 FK 자식 컬럼을 자동으로 인덱싱하지 않음)
 CREATE INDEX idx_firewalls_group      ON firewalls(group_id);
 CREATE INDEX idx_requests_requester   ON requests(requester_id);
 CREATE INDEX idx_requests_firewall    ON requests(firewall_id);
 CREATE INDEX idx_error_logs_request   ON request_error_logs(request_id);
+CREATE INDEX idx_access_req_requester ON access_requests(requester_id);
+CREATE INDEX idx_access_req_target    ON access_requests(ip, port);
 """
 
 # DESIGN 6-4 고정 시드. 관리자 계정 테이블에 없는 ID(user01, user02)는 R1입니다.
@@ -120,6 +147,22 @@ FIXED_ERROR_LOGS = [
     ("FW-2026-0008", "2026-12-02 11:40:00", "참조 객체가 장비에 없음", None, None),
 ]
 
+# 접근제어 고정 시드 (DESIGN 6-4). 위 목록에 없는 대상(10.1.2.3:443, 10.1.2.5:443, 10.1.2.6:8443, 10.9.9.9:8080)은 미등록이다.
+# (IP, PORT, 사유, 등록한 요청 ID)
+FIXED_ACCESS_CONTROL = [
+    ("10.1.1.1", 443, "기존 연동", None),
+    ("10.1.3.1", 443, "기존 연동", None),
+    ("10.1.2.4", 443, "서울 센터 방화벽 연동 (요청 #5로 등록)", 5),
+]
+# (요청 ID, 요청자, IP, PORT, 요청 사유, 상태, 요청 시각, 처리자, 처리 시각, 거절 사유)
+FIXED_ACCESS_REQUESTS = [
+    (5, "op01", "10.1.2.4", 443, "서울 센터 방화벽 연동", "승인", "2026-11-20 09:00:00", "sys01", "2026-11-20 15:00:00", None),
+    (8, "op01", "10.1.2.9", 22, "필요함", "거절", "2026-11-25 10:00:00", "sys01", "2026-11-25 16:30:00",
+     "사유에 연동 대상과 목적이 없습니다. 방화벽 이름과 용도를 적어 다시 요청해 주세요."),
+    (12, "op01", "10.1.2.5", 443, "서울 센터 신규 방화벽 연동", "대기", "2026-12-03 09:30:00", None, None, None),
+    (13, "op02", "10.1.2.6", 8443, "테스트 연동", "대기", "2026-12-04 11:00:00", None, None, None),
+]
+
 
 # 논리 FK 점검: (설명, 고아 행을 찾는 SQL). 결과가 비어 있어야 정상입니다.
 RELATION_CHECKS = [
@@ -136,6 +179,27 @@ RELATION_CHECKS = [
      "SELECT l.rolled_back_by FROM request_error_logs l"
      " LEFT JOIN admin_accounts a ON a.account_id = l.rolled_back_by"
      " WHERE l.rolled_back_by IS NOT NULL AND a.account_id IS NULL"),
+    ("access_requests.requester_id -> admin_accounts",
+     "SELECT q.request_id FROM access_requests q"
+     " LEFT JOIN admin_accounts a ON a.account_id = q.requester_id WHERE a.account_id IS NULL"),
+    ("access_requests.decided_by -> admin_accounts",
+     "SELECT q.request_id FROM access_requests q"
+     " LEFT JOIN admin_accounts a ON a.account_id = q.decided_by"
+     " WHERE q.decided_by IS NOT NULL AND a.account_id IS NULL"),
+    ("access_control.request_id -> access_requests",
+     "SELECT c.control_id FROM access_control c"
+     " LEFT JOIN access_requests q ON q.request_id = c.request_id"
+     " WHERE c.request_id IS NOT NULL AND q.request_id IS NULL"),
+    # 일관성: 승인된 요청은 목록에 있어야 하고, 대기·거절 요청의 대상은 목록에 없어야 하며, 대기 요청의 대상은 겹치지 않는다
+    ("승인 요청인데 접근제어 목록에 없음",
+     "SELECT q.request_id FROM access_requests q"
+     " LEFT JOIN access_control c ON c.ip = q.ip AND c.port = q.port"
+     " WHERE q.status = '승인' AND c.control_id IS NULL"),
+    ("대기·거절 요청의 대상이 이미 목록에 있음",
+     "SELECT q.request_id FROM access_requests q JOIN access_control c ON c.ip = q.ip AND c.port = q.port"
+     " WHERE q.status != '승인'"),
+    ("같은 IP/PORT의 대기 요청이 둘 이상",
+     "SELECT MIN(request_id) FROM access_requests WHERE status = '대기' GROUP BY ip, port HAVING COUNT(*) > 1"),
 ]
 
 
@@ -257,6 +321,64 @@ def add_bulk_data(conn: sqlite3.Connection, rng: random.Random) -> None:
     )
 
 
+# 접근제어 대량 더미: 목록 약 40(고정 3 + 승인된 요청 10 + 기존 연동 27), 요청 약 30(고정 4 + 대량 26)
+ACCESS_SEED = SEED + 1            # 기존 대량 데이터의 난수(SEED)와 분리해서, 이 데이터를 바꿔도 앞의 데이터가 달라지지 않게 함
+ACCESS_BULK_REQUESTERS = ("op03", "op04", "op05", "op06", "op07", "op08")   # op01·op02는 고정 시드 요청만 둠
+ACCESS_BULK_COUNTS = (("승인", 10), ("대기", 8), ("거절", 8))
+ACCESS_FIXED_IDS = {5, 8, 12, 13}
+ACCESS_BULK_IDS = [n for n in range(1, 31) if n not in ACCESS_FIXED_IDS]       # 26개. #9999는 존재하지 않는 번호로 비워 둠
+ACCESS_PURE_ENTRIES = 27          # 요청 없이 원래 등록돼 있던 목록 항목
+ACCESS_PORTS = (22, 80, 443, 443, 443, 8080, 8443)
+ACCESS_APPROVE_REASONS = ("부산 센터 방화벽 연동", "대전 센터 방화벽 연동", "신규 보안 장비 연동", "DR 센터 방화벽 연동",
+                          "점검 서버 연동", "광주 센터 방화벽 연동")
+ACCESS_PENDING_REASONS = ("테스트 연동", "신규 방화벽 연동", "이전 장비 교체 연동", "추가 센터 연동")
+ACCESS_REJECT_REQUEST_REASONS = ("필요함", "요청합니다", "연동", "급하게 필요")
+ACCESS_REJECT_REASONS = (
+    "사유에 연동 대상과 목적이 없습니다. 방화벽 이름과 용도를 적어 다시 요청해 주세요.",
+    "대상 주소가 사내 방화벽 대역이 아닙니다. 주소를 확인해 다시 요청해 주세요.",
+    "이미 같은 장비를 다른 주소로 등록 중입니다. 기존 등록 현황을 확인해 주세요.",
+)
+
+
+def add_access_bulk_data(conn: sqlite3.Connection) -> None:
+    rng = random.Random(ACCESS_SEED)
+    n_requests = len(ACCESS_BULK_IDS)
+    # 서로 다른 (IP, PORT)를 필요한 만큼 미리 뽑는다: 10.2.x.y 대역이라 고정 시드(10.1.x.x)와 겹치지 않음
+    pairs, seen = [], set()
+    while len(pairs) < n_requests + ACCESS_PURE_ENTRIES:
+        pair = (f"10.2.{rng.randint(1, 60)}.{rng.randint(1, 250)}", rng.choice(ACCESS_PORTS))
+        if pair not in seen:
+            seen.add(pair)
+            pairs.append(pair)
+
+    statuses = [s for s, n in ACCESS_BULK_COUNTS for _ in range(n)]
+    rng.shuffle(statuses)
+    base = datetime(2026, 10, 1, 9, 0, 0)
+    for request_id, status, (ip, port) in zip(ACCESS_BULK_IDS, statuses, pairs):
+        requester = rng.choice(ACCESS_BULK_REQUESTERS)
+        requested = base + timedelta(minutes=rng.randint(0, 50000))
+        decided_by = decided_at = reject = None
+        if status == "승인":
+            reason = rng.choice(ACCESS_APPROVE_REASONS)
+        elif status == "대기":
+            reason = rng.choice(ACCESS_PENDING_REASONS)
+        else:
+            reason = rng.choice(ACCESS_REJECT_REQUEST_REASONS)
+            reject = rng.choice(ACCESS_REJECT_REASONS)
+        if status != "대기":
+            decided_by = rng.choice(("sys01", "sys02"))
+            decided_at = (requested + timedelta(minutes=rng.randint(30, 2000))).strftime("%Y-%m-%d %H:%M:%S")
+        conn.execute("INSERT INTO access_requests VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                     (request_id, requester, ip, port, reason, status, requested.strftime("%Y-%m-%d %H:%M:%S"),
+                      decided_by, decided_at, reject))
+        if status == "승인":
+            conn.execute("INSERT INTO access_control (ip, port, reason, request_id) VALUES (?, ?, ?, ?)",
+                         (ip, port, f"{reason} (요청 #{request_id}로 등록)", request_id))
+    for ip, port in pairs[n_requests:]:
+        conn.execute("INSERT INTO access_control (ip, port, reason, request_id) VALUES (?, ?, ?, NULL)",
+                     (ip, port, "기존 연동"))
+
+
 def build_seed_db(path: Path) -> None:
     """path에 스키마, 고정 시드, 대량 더미 데이터를 새로 만듭니다 (이미 있으면 지우고 다시 만듦)."""
     if path.exists():
@@ -274,6 +396,10 @@ def build_seed_db(path: Path) -> None:
             FIXED_ERROR_LOGS,
         )
         add_bulk_data(conn, random.Random(SEED))
+        conn.executemany("INSERT INTO access_control (ip, port, reason, request_id) VALUES (?, ?, ?, ?)",
+                         FIXED_ACCESS_CONTROL)
+        conn.executemany("INSERT INTO access_requests VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", FIXED_ACCESS_REQUESTS)
+        add_access_bulk_data(conn)
         conn.commit()
         check_relations(conn)
     finally:
@@ -301,12 +427,15 @@ def main() -> None:
     conn = sqlite3.connect(SEED_DB)
     counts = {
         t: conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
-        for t in ("admin_accounts", "account_groups", "firewalls", "requests", "request_error_logs")
+        for t in ("admin_accounts", "account_groups", "firewalls", "requests", "request_error_logs",
+                  "access_control", "access_requests")
     }
     by_status = conn.execute("SELECT status, COUNT(*) FROM requests GROUP BY status ORDER BY status").fetchall()
+    by_access = conn.execute("SELECT status, COUNT(*) FROM access_requests GROUP BY status ORDER BY status").fetchall()
     conn.close()
     print("seed.db 생성:", ", ".join(f"{t} {n}" for t, n in counts.items()))
     print("신청 건 상태별:", ", ".join(f"{s} {n}" for s, n in by_status))
+    print("접근제어 요청 상태별:", ", ".join(f"{s} {n}" for s, n in by_access))
     print(f"작업 DB 복사: {WORK_DB.name}")
 
 
