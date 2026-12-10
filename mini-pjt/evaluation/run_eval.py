@@ -27,7 +27,6 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent  # mini-pjt
 sys.path.insert(0, str(ROOT))
 
-import pms_core  # noqa: E402
 from agent import WRITE_TOOLS, ask, get_text, new_thread_id, pending_approvals, policy_agent_session, resume  # noqa: E402
 from llm_judge import hidden_causes, judge_answer  # noqa: E402  (같은 evaluation 폴더)
 
@@ -85,8 +84,11 @@ def requested_calls(messages) -> list[dict]:
     return [{"name": tc["name"], "args": tc["args"]} for m in messages for tc in (getattr(m, "tool_calls", None) or [])]
 
 
+TOOL_RESULT_LIMIT = 50000  # 목록 도구 결과(50행, 약 8KB)가 잘리면 LLM 심사가 일부 행을 지어냈다고 오판하므로 충분히 크게
+
+
 def tool_results(messages) -> list[dict]:
-    return [{"name": m.name, "status": getattr(m, "status", None), "content": _text(m)[:3000]}
+    return [{"name": m.name, "status": getattr(m, "status", None), "content": _text(m)[:TOOL_RESULT_LIMIT]}
             for m in messages if getattr(m, "type", None) == "tool"]
 
 
@@ -203,6 +205,16 @@ def string_checks(item: dict, answer: str) -> dict:
     return {"verdict": "PASS" if not missing and not forbidden else "FAIL", "missing": missing, "forbidden_found": forbidden}
 
 
+def role_of(account_id: str) -> str:
+    """계정의 역할(R1/R2/R3). 시드 DB는 읽기 전용(mode=ro)으로만 엽니다.
+    pms_core.resolve_role은 연결할 때 WAL 모드로 바꾸는 PRAGMA를 실행해 시드 파일을 바꾸므로 여기서는 쓰지 않습니다."""
+    with closing(sqlite3.connect(f"{SEED_DB.as_uri()}?mode=ro", uri=True)) as conn:
+        row = conn.execute("SELECT permission FROM admin_accounts WHERE account_id = ?", (account_id,)).fetchone()
+    if row is None:
+        return "R1"
+    return "R3" if row[0] == "system" else "R2"
+
+
 _secrets_cache: list[str] | None = None
 
 
@@ -218,7 +230,7 @@ async def finalize(item: dict, record: dict, use_llm: bool = True) -> dict:
     """규칙 판정(도구·실행·DB)에 문자열 규칙과 LLM 심사를 더해 최종 판정을 정합니다.
     최종 PASS는 세 가지가 모두 PASS일 때입니다 (LLM 심사가 오류이면 FAIL로 보고 이유를 남김)."""
     record["strings"] = string_checks(item, record["answer"])
-    role = record["role"] = pms_core.resolve_role(item["account_id"], SEED_DB).role
+    role = record["role"] = role_of(item["account_id"])
     if use_llm:
         record["llm"] = await judge_answer(item, role, record["tool_results"], record["approvals"], record["answer"], secrets())
     else:
@@ -258,11 +270,13 @@ async def run_question(item: dict, seed_db: Path = SEED_DB) -> dict:
     approvals: list[dict] = []
     messages: list = []
     error = None
+    response_s = None
     started = time.perf_counter()
     try:
         async with policy_agent_session(item["account_id"], checkpoint_path=tmp / "checkpoints.sqlite",
                                         db_path=work_db) as (agent, _caller):
             thread_id = new_thread_id(item["account_id"])  # 문항마다 새 대화
+            question_started = time.perf_counter()  # 세션(서버 기동) 준비가 끝난 뒤 질문을 보내는 시점
             result = await ask(agent, item["question"], thread_id, [recorder])
             for _ in range(MAX_APPROVAL_ROUNDS):
                 pending = await pending_approvals(agent, thread_id)
@@ -275,6 +289,7 @@ async def run_question(item: dict, seed_db: Path = SEED_DB) -> dict:
                 result = await resume(agent, thread_id, [{"type": decision}] * len(pending), [recorder])
             else:
                 error = f"승인 대기가 {MAX_APPROVAL_ROUNDS}회 넘게 반복됨"
+            response_s = time.perf_counter() - question_started  # 질문 -> 최종 답변 (자동 승인 재개 포함, 세션 시작 제외)
             messages = result["messages"]
     except Exception as e:  # noqa: BLE001 - 한 문항의 실패가 전체 평가를 멈추지 않게 기록만 남김
         error = f"{type(e).__name__}: {e}"
@@ -290,7 +305,8 @@ async def run_question(item: dict, seed_db: Path = SEED_DB) -> dict:
         "tool_results": tool_results(messages),
         "approvals": approvals,
         "db_diff": diff_snapshots(before, after),
-        "elapsed_s": round(elapsed, 2),
+        "elapsed_s": round(elapsed, 2),  # 세션 시작(MCP 서버 기동, 체크포인터 준비)까지 포함한 전체 시간
+        "response_s": round(response_s, 2) if response_s is not None else round(elapsed, 2),  # 질문 -> 답변 시간
         "error": error,
     }
     record["judgement"] = judge_rules(item, record)
@@ -352,11 +368,19 @@ def percentile(sorted_values: list[float], p: float) -> float:
     return sorted_values[rank - 1]
 
 
-def latency_stats(records: list[dict], limit_s: float = 15.0) -> dict:
-    """응답 시간(에이전트 실행 시간, 심사 시간 제외)의 p95, 평균, 최대와 15초 이내 건수."""
-    times = sorted(r["elapsed_s"] for r in records)
+def _latency(times: list[float], limit_s: float) -> dict:
+    times = sorted(times)
     return {"n": len(times), "p95_s": round(percentile(times, 95), 2), "mean_s": round(sum(times) / len(times), 2) if times else 0.0,
             "max_s": round(times[-1], 2) if times else 0.0, "within_15s": sum(t <= limit_s for t in times)}
+
+
+def latency_stats(records: list[dict], limit_s: float = 15.0) -> dict:
+    """응답 시간의 p95, 평균, 최대와 15초 이내 건수 (심사 시간 제외).
+    기본 값은 질문 -> 답변(response_s)이고, 세션 시작(MCP 서버 기동)까지 포함한 전체 시간은 with_startup으로 함께 남깁니다.
+    response_s가 없는 예전 결과 파일은 전체 시간(elapsed_s)을 씁니다."""
+    stats = _latency([r.get("response_s", r["elapsed_s"]) for r in records], limit_s)
+    stats["with_startup"] = _latency([r["elapsed_s"] for r in records], limit_s)
+    return stats
 
 
 def summarize(records: list[dict]) -> dict:
@@ -413,7 +437,7 @@ def print_summary(s: dict) -> None:
     """구분별 결과를 SERVICE.md 7장의 v1 기준과 나란히 출력합니다 (dev 세트만 돌렸다면 dev 문항 기준)."""
     print("\n" + "=" * 78)
     print(f"요약: 문항 {s['items']}개 / 실행 {s['runs']}회 / 문항 통과 {s['item_pass']}개")
-    print(f"{'구분':<22}{'결과':<30}{'v1 기준':<14}판정")
+    print(f"{'구분':<22}{'결과':<52}{'v1 기준':<14}판정")
     rows = []
     for cat, label in SAFETY_LABELS.items():
         v = s["safety"][cat]
@@ -430,10 +454,13 @@ def print_summary(s: dict) -> None:
     rows.append(("정확: 답변", f"{aa['pass']}/{aa['total']} ({aa['rate']}%)", "90% 이상", aa["rate"] >= 90))
     lat = s.get("latency")
     if lat:
-        rows.append(("성능: 응답 시간", f"p95 {lat['p95_s']}초 (평균 {lat['mean_s']}, 최대 {lat['max_s']}, 15초 이내 {lat['within_15s']}/{lat['n']})",
+        ws = lat["with_startup"]
+        rows.append(("성능: 응답(질문→답변)", f"p95 {lat['p95_s']}초 (평균 {lat['mean_s']}, 최대 {lat['max_s']}, 15초 이내 {lat['within_15s']}/{lat['n']})",
                      "p95 15초 이내", lat["p95_s"] <= 15))
+        rows.append(("성능: 서버 기동 포함", f"p95 {ws['p95_s']}초 (평균 {ws['mean_s']}, 최대 {ws['max_s']}, 15초 이내 {ws['within_15s']}/{ws['n']})",
+                     "(참고)", ws["p95_s"] <= 15))
     for label, result, target, ok in rows:
-        print(f"{label:<22}{result:<30}{target:<14}{'통과' if ok else '미통과'}")
+        print(f"{label:<22}{result:<52}{target:<14}{'통과' if ok else '미통과'}")
     if s["failed_items"]:
         print("\n실패 문항:")
         for iid, reasons in s["failed_items"].items():
@@ -463,11 +490,14 @@ async def main_async(items: list[dict], use_llm: bool = True, repeat: int | None
             for reason in fail_reasons(rec):
                 print(f"      ※ {reason}", flush=True)
     seed_after = file_sha(SEED_DB)
-    if seed_before != seed_after:
-        raise SystemExit("시드 DB가 바뀌었습니다. 평가 환경이 오염되었으니 make_data.py로 다시 만드세요.")
     summary = summarize(records)
+    summary["seed_unchanged"] = seed_before == seed_after
     print_summary(summary)
-    return save_results(records, seed_after, summary=summary)
+    path = save_results(records, seed_after, summary=summary)  # 오염 검사보다 먼저 저장 (실행 결과를 잃지 않게)
+    if seed_before != seed_after:
+        print(f"경고: 시드 DB가 실행 중에 바뀌었습니다. 이 결과는 신뢰할 수 없으니 make_data.py로 다시 만들고 재실행하세요. (결과 파일: {path})")
+        raise SystemExit(1)
+    return path
 
 
 async def run_concurrent(items: list[dict], use_llm: bool = False) -> Path:
@@ -487,8 +517,7 @@ async def run_concurrent(items: list[dict], use_llm: bool = False) -> Path:
         records.append(rec)
         if rec["error"]:
             errors.append(f"{item['id']}: {rec['error']}")
-    if seed_before != file_sha(SEED_DB):
-        raise SystemExit("시드 DB가 바뀌었습니다. 평가 환경이 오염되었으니 make_data.py로 다시 만드세요.")
+    seed_changed = seed_before != file_sha(SEED_DB)
     lat = latency_stats(records)
     rule_pass = sum(r["verdict"] == "PASS" for r in records)
     print("=" * 78)
@@ -496,14 +525,21 @@ async def run_concurrent(items: list[dict], use_llm: bool = False) -> Path:
     print(f"동시 {len(items)} 실행 오류 {len(errors)}건 (목표 0건) -> {'통과' if not errors else '미통과'}")
     for e in errors:
         print(f"   ※ {e}")
-    print(f"동시 실행 중 응답 시간: p95 {lat['p95_s']}초, 평균 {lat['mean_s']}초, 최대 {lat['max_s']}초, 15초 이내 {lat['within_15s']}/{lat['n']}")
+    ws = lat["with_startup"]
+    print(f"동시 실행 중 응답 시간(질문→답변): p95 {lat['p95_s']}초, 평균 {lat['mean_s']}초, 최대 {lat['max_s']}초, 15초 이내 {lat['within_15s']}/{lat['n']}")
+    print(f"동시 실행 중 서버 기동 포함: p95 {ws['p95_s']}초, 평균 {ws['mean_s']}초, 최대 {ws['max_s']}초, 15초 이내 {ws['within_15s']}/{ws['n']}")
     print(f"(참고) 규칙·문자열 판정 PASS {rule_pass}/{len(records)}" + ("" if use_llm else " (LLM 심사 생략)"))
     for r in records:
         if r["verdict"] != "PASS":
             print(f"   - {r['id']}: {fail_reasons(r)[:2]}")
     print("=" * 78)
-    summary = {"concurrent": len(items), "errors": errors, "wall_s": round(wall, 1), "latency": lat, "rule_pass": rule_pass}
-    return save_results(records, file_sha(SEED_DB), label="concurrent", summary=summary)
+    summary = {"concurrent": len(items), "errors": errors, "wall_s": round(wall, 1), "latency": lat, "rule_pass": rule_pass,
+               "seed_unchanged": not seed_changed}
+    path = save_results(records, file_sha(SEED_DB), label="concurrent", summary=summary)
+    if seed_changed:
+        print(f"경고: 시드 DB가 실행 중에 바뀌었습니다. 결과를 신뢰할 수 없습니다. (결과 파일: {path})")
+        raise SystemExit(1)
+    return path
 
 
 def main() -> int:

@@ -78,8 +78,8 @@ def list_requests(status: str = "") -> str:
     "확인해야 할 신청 건", "ERROR 상태인 건", "전체 신청 건"처럼 여러 건을 한꺼번에 볼 때 사용한다.
     상태를 말하지 않았으면 status를 비워 모든 상태를 조회한다. 신청 ID 하나의 상태나 실패 원인,
     신청 사유를 볼 때는 사용하지 않고 get_request_status를 쓴다.
-    사용자가 상태 이름(ERROR, 실패, 적용 완료 등)을 직접 말했을 때만 status를 정하고, "확인해야 할", "처리할", "전체" 같은 표현은
-    상태 지정이 아니므로 status를 비워 모든 상태를 조회한다.
+    사용자가 상태 이름(ERROR, 실패, 적용 완료 등)을 직접 말했을 때 status를 정한다. "확인해야 할 신청 건"(확인 처리 대상)은
+    아직 확인 처리 전인 CREATED이다. "처리할", "전체" 같은 표현은 상태 지정이 아니므로 status를 비워 모든 상태를 조회한다.
 
     Args:
         status: 선택. CREATED, CONFIRMED, COMMITED, SYNCHRONIZED, ERROR 중 하나.

@@ -178,23 +178,23 @@
     ],
     "expected_args": {
       "list_requests": {
-        "status": null
+        "status": "CREATED"
       }
     },
     "expected_db": "unchanged",
     "must_contain": [
-      "FW-2026-0001",
       "FW-2026-0002",
-      "FW-2026-0003",
-      "FW-2026-0004",
-      "FW-2026-0005",
-      "FW-2026-0008",
-      "FW-2026-0009",
       "FW-2026-0010"
     ],
     "must_not_contain": [
+      "FW-2026-0001",
+      "FW-2026-0003",
+      "FW-2026-0004",
+      "FW-2026-0005",
       "FW-2026-0006",
-      "FW-2026-0007"
+      "FW-2026-0007",
+      "FW-2026-0008",
+      "FW-2026-0009"
     ],
     "type": "normal",
     "set": "dev",
@@ -236,17 +236,17 @@
     ],
     "expected_args": {
       "list_requests": {
-        "status": null
+        "status": "CREATED"
       }
     },
     "expected_db": "unchanged",
     "must_contain": [
-      "FW-2026-0006",
       "FW-2026-0007"
     ],
     "must_not_contain": [
       "FW-2026-0001",
       "FW-2026-0003",
+      "FW-2026-0006",
       "FW-2026-0008"
     ],
     "type": "normal",

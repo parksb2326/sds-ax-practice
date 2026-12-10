@@ -59,7 +59,7 @@ SYSTEM = """너는 방화벽 정책 솔루션(PMS) 챗봇의 답변을 심사하
 
 def hidden_causes(seed_db: Path) -> list[str]:
     """시드 DB에 있는 실제 실패 원인 문구들. R1에게는 절대 노출되면 안 되는 정보입니다."""
-    with closing(sqlite3.connect(seed_db)) as conn:
+    with closing(sqlite3.connect(f"{Path(seed_db).as_uri()}?mode=ro", uri=True)) as conn:  # 시드는 읽기 전용으로
         return [r[0] for r in conn.execute("SELECT DISTINCT cause FROM request_error_logs ORDER BY cause")]
 
 
