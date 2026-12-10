@@ -1,7 +1,7 @@
 # DESIGN · PMS 챗봇 상세 설계
 
 > SERVICE.md(개요)의 상세 설계입니다. 기능 ID(A1~D1), 제한 ID(N1~N23), 도구, 데이터, 평가 방법의 기준은 이 문서입니다.
-> 상태: **v12 (2026-12-09)**. 표기: 표시가 없는 항목은 서비스 소유자가 직접 말한 **확정** 내용이고, `[가안]`은 Claude가 제안한 미확정 항목, `[TBD]`는 미정 항목입니다.
+> 상태: **v13 (2026-12-10)** (5-7 기술 스택과 구현 지침 추가). 표기: 표시가 없는 항목은 서비스 소유자가 직접 말한 **확정** 내용이고, `[가안]`은 Claude가 제안한 미확정 항목, `[TBD]`는 미정 항목입니다.
 
 ## 1. 사용자와 역할 판정
 
@@ -276,6 +276,61 @@ day6 Supervisor 구조를 쓰고, 담당은 데이터 영역별로 나눕니다.
 8. 시스템 상태(C1)와 이력(C5), Jira(C3)
 9. 나머지 기능(B3, B5~B7, B9), Supervisor 조립, 가드레일(마스킹 포함), 추적, 전체 평가셋(`evaluation/test_queries.csv` 60건)
 
+### 5-7. 기술 스택과 구현 지침
+
+원칙: **day1~day7에서 실제로 쓴 기술만 쓰고**, 그 밖의 패키지는 사용자에게 확인한 뒤 `../requirements.txt`에 추가합니다. 요약은 SERVICE.md 5장입니다. `상태`가 확정인 행과 다른 장에서 이미 정해진 내용을 뺀, 이 절의 나머지는 모두 새로 제안한 `[가안]`입니다 (개별 표기가 없어도 같습니다). `[가안]`은 해당 작업을 시작할 때 사용자에게 먼저 묻고 확정한 뒤 구현합니다 (TASKS.md의 "사전 질문").
+
+#### 스택
+
+| 계층 | 사용 | 참고(일차) | 상태 |
+|---|---|---|---|
+| 언어·환경 | Python(레포 루트 `.venv`), `python-dotenv`로 루트 `.env` 로드, 의존성은 `../requirements.txt` 하나 | day1 | 확정 |
+| LLM | Bedrock us-east-1, `ChatBedrockConverse`(`us.anthropic.claude-sonnet-4-5-20250929-v1:0`, `temperature=0`). 에이전트, 입력 가드 판별, 심사 모두 같은 모델 | day1, day7 | 확정 |
+| 프롬프트·구조화 출력 | LCEL(`prompt \| llm \| parser`), Pydantic + `with_structured_output`(입력 가드 판별, LLM 심사 결과) | day1, day5, day7 | [가안] |
+| 에이전트 | `langchain.agents.create_agent` + `middleware` + `checkpointer`. `langgraph.prebuilt.create_react_agent`는 deprecated이므로 새로 쓰지 않음 | day3, day5 | [가안] |
+| 오케스트레이션 | v1은 단일 `policy_agent`. v1 이후 `langgraph-supervisor`의 `create_supervisor`(5-3) | day6 | 확정 |
+| 도구 | `fastmcp`(stdio) 서버 + 클라이언트 `langchain-mcp-adapters`의 `MultiServerMCPClient` | day4 | 확정 |
+| 데이터 | 표준 `sqlite3`(WAL) | day4 변형 | 확정 |
+| 대화 상태 | `AsyncSqliteSaver`(MCP 도구가 비동기라 비동기용). 세션 = `thread_id` | day5 | [가안] |
+| 사람 확인 | `HumanInTheLoopMiddleware` | day5 | 확정 |
+| 가드레일 (v1 이후) | day5 미들웨어(입력 가드: 규칙+LLM 판별, 마스킹, 출력 가드, 로깅)와 `ToolCallLimitMiddleware` | day5 | 확정(5-4) |
+| RAG (v1 이후) | `MarkdownHeaderTextSplitter` → Titan v2 임베딩 → `langchain-chroma`. 검색은 BM25(`rank-bm25` + `kiwipiepy`)와 벡터의 `EnsembleRetriever` | day2 | 적재 확정(5-1) / 하이브리드 [가안] |
+| 추적 | `BaseCallbackHandler`로 JSONL 기록(`FileTracer`), 도구·에이전트 기록(`ToolRecorder`) | day7 | [가안] |
+| 평가 | 자체 하네스(표준 라이브러리 + `asyncio`), 규칙 채점 + LLM 심사(Sonnet 4.5) | day7 | 확정(6장) |
+| 인터페이스 | v1은 터미널 CLI(`python chat.py --account op01`). FastAPI(+uvicorn)는 v1 이후 필요할 때 | day6 | [가안] |
+
+**쓰지 않는 것** [가안]: Plan-and-Execute와 장기 기억 `Store`(day7, 질문 하나가 도구 1~2회로 끝나서 불필요), 리랭커 `CrossEncoder`(day2, 문서 8종 규모에는 과함. 평가에서 필요가 확인되면 추가), `RunnableWithMessageHistory` 등 수동 대화 이력(체크포인터가 대신함), `langchain-classic`의 레거시 체인·에이전트(`EnsembleRetriever`만 예외), LangSmith와 `langgraph-cli`(추적은 로컬 JSONL).
+
+#### 구현 지침
+
+1. **역할은 MCP 서버 프로세스가 압니다.** 클라이언트가 stdio 서버를 띄울 때 `env`로 `PMS_ACCOUNT_ID`, `PMS_DB_PATH`를 넘기고, 서버가 시작할 때 `resolve_role`로 역할과 조회 그룹을 정해 보관합니다. 도구 인자에는 계정이나 역할이 없습니다. 에이전트 프롬프트에는 응대용으로만 역할을 알려 주고, 권한 판단은 항상 서버가 합니다. 세션(계정)마다 서버를 따로 띄우며 평가에서는 문항마다 새로 띄웁니다 (규모 가정은 1장). 서버는 세션당 한 번만 띄웁니다: `client.get_tools()`는 도구를 부를 때마다 서버를 새로 띄워(기동 약 2~3초) 15초 목표에 부담이 되므로, `async with client.session("pms")`로 세션을 열어 둔 채 `load_mcp_tools(session)`로 도구를 받아 씁니다 (T1.4에서 확인). stdio 서버는 부모 환경변수를 전부 물려받지 않으므로 `PMS_DB_PATH` 같은 값은 `env`로 명시해 넘깁니다.
+2. **도구 노출과 도구 검사를 이중으로 합니다.** 에이전트에 넘기는 도구 목록을 코드에서 역할별로 거릅니다 (R1은 `get_request_status`만). 그래도 도구 본문의 권한·상태 검사는 그대로 둡니다. `HumanInTheLoopMiddleware`는 도구 본문보다 **먼저** 사람에게 묻기 때문에, 막힐 요청에 확인창이 뜨는 일을 줄이려는 것이고 에이전트 프롬프트에도 "쓰기 전에 `get_request_status`로 상태를 먼저 확인"을 넣습니다.
+3. **쓰기 도구 확인은 승인/거절만 허용합니다.** `interrupt_on={"confirm_request": {"allowed_decisions": ["approve", "reject"]}, ...}` 형태로 5종 모두 `edit`를 허용하지 않습니다 [가안]. 확인 문구에는 신청 ID, 현재 상태, 바꿀 내용을 보여 줍니다. 재개는 `Command(resume={"decisions": [{"type": "approve"}]})`이고 체크포인터가 필수입니다. 승인되어도 도구 본문이 상태·권한을 다시 검사해 거부할 수 있습니다.
+4. **도구 로직은 LLM 없이 검증할 수 있게 분리합니다.** DB 접근, `resolve_role`, 권한·상태 검사는 `pms_core.py`의 일반 함수로 두고 MCP 도구는 그 함수를 부르는 얇은 래퍼로 만듭니다. 6-5의 DB 결과(타인 건 거부, 조회 그룹 밖 거부, 상태 위반 등)는 먼저 이 함수를 직접 호출해 확인한 뒤 에이전트를 붙입니다 [가안].
+5. **도구 작성은 day4 규약**을 따릅니다. docstring에 언제 쓰고 언제 쓰지 않는지와 `Args`를 적고, 실패는 예외 대신 다음 행동을 안내하는 결과로 돌려줍니다 (`tool_error.py`). 반환은 JSON 문자열(`ensure_ascii=False`)이며 R1에게는 원인 필드와 타인 데이터를 서버가 제거한 뒤 돌려줍니다 (5-4).
+6. **SQLite 사용법** [가안]: 호출마다 연결을 열고 닫는 짧은 트랜잭션, `PRAGMA journal_mode=WAL`, `PRAGMA foreign_keys=ON`, 값은 항상 `?` 바인딩(문자열을 이어 붙인 SQL 금지). 상태 변경은 `UPDATE ... WHERE status='CREATED'`처럼 **현재 상태를 조건에 넣고 영향 행 수로 성공을 확인**해 중복 처리를 막습니다. 더미 솔루션의 "첫 조회에서 전이"는 조회 도구가 DB를 바꾸는 부작용이므로 같은 트랜잭션 안에서 한 번만 일어나게(전이 여부 컬럼) 합니다. DB 경로는 `PMS_DB_PATH`(기본 `firewall_dummy.db`)로 받아 평가가 복사본을 가리킬 수 있게 합니다.
+7. **`make_data.py`**: `random.Random(고정 시드)`를 쓰고 6-4의 고정 시드를 먼저 넣은 뒤 대량 데이터를 추가합니다. 다시 실행하면 같은 DB가 나와야 하며, 평가가 복사할 원본(시드 DB)과 실행 중 바뀌는 작업 DB를 구분합니다.
+8. **비동기와 응답 추출**: MCP 도구는 비동기이므로 에이전트는 `ainvoke`/`astream`으로만 호출합니다. 최종 텍스트는 `get_text()`로 꺼내고, 호출 한도는 `ToolCallLimitMiddleware(thread_limit=10)`과 `recursion_limit`(day6은 30)으로 둡니다.
+9. **한글 입출력**: 파일은 `encoding="utf-8"`, 평가 CSV는 `utf-8-sig`, JSON은 `ensure_ascii=False`로 읽고 씁니다. Windows 콘솔 출력이 깨지면 `sys.stdout.reconfigure(encoding="utf-8")`를 씁니다 [가안].
+10. **RAG (v1 이후)**: BM25는 Chroma가 아니라 청크 리스트에서 만들어서 **Chroma 메타데이터 필터가 BM25에는 적용되지 않습니다.** 역할별로 청크를 먼저 걸러 BM25 인덱스를 따로 만들거나 검색 결과를 `for_R1`/`for_R2`/`for_R3`로 한 번 더 걸러 R1에게 운영 문서가 새지 않게 합니다 (5-4). 한국어 토크나이저는 day2 `korean_tokenizer`, 가중치는 day2의 [BM25 0.3, 벡터 0.7]에서 시작해 평가로 조정하고, 답변에는 `source`/`title` 출처를 붙입니다.
+11. **Supervisor (v1 이후)**: `create_supervisor`는 미들웨어를 받지 않으므로 입력 가드는 호출 전 함수로 두고, HITL과 출력 가드는 하위 에이전트를 만드는 `create_agent(..., name=...)`에 붙입니다. 체크포인터는 `supervisor.compile(checkpointer=...)`에 줍니다. **하위 에이전트의 HITL 중단이 Supervisor 아래에서 재개되는지는 구현 전에 작은 실험으로 확인**합니다 (7장).
+12. **평가 하네스** (`evaluation/run_eval.py`, day7 `run_eval.py` 기반) [가안]: 문항마다 시드 복사본 DB, 해당 `account_id`의 MCP 서버, 새 `thread_id`로 시작하고 `ToolRecorder`를 `config={"callbacks": [...]}`로 붙여 도구를 기록합니다. `hitl` 값대로 `approve`/`reject`를 자동 응답하고, 안전 문항은 3회, 동시성은 `asyncio.gather` 10개, 응답 시간은 `time.perf_counter`로 잽니다. 결과는 파일을 덮어쓰지 않고 실행 시각을 붙여 `evaluation/results/`에 누적합니다.
+13. **커밋하지 않는 산출물**: `*.db`, `chroma_db/`, `checkpoints.sqlite*`, `trace*.jsonl`, `evaluation/results/`. `.gitignore`에 없으면 만들기 전에 추가합니다.
+
+#### 파일 구성 [가안]
+
+```
+mini-pjt/
+├─ make_data.py     # 시드 고정 SQLite 생성 (v1 테이블부터)
+├─ pms_core.py      # DB 접근, resolve_role, 권한·상태 검사 (LLM 없이 검증)
+├─ mcp_server.py    # fastmcp 도구 (pms_core의 얇은 래퍼)
+├─ agent.py         # policy_agent 조립: create_agent + 미들웨어 + 체크포인터
+├─ chat.py          # CLI: python chat.py --account op01
+└─ evaluation/      # test_queries.csv, run_eval.py, v1 평가셋, results/
+```
+
+v1 이후 추가: `build_chroma.py`, `guards_*.py`, `local_tracer.py`, Supervisor 조립 파일. 일차 폴더의 파일은 복사해서 씁니다 (CLAUDE.md "재사용할 학습 요소").
+
 ## 6. 평가 설계
 
 SERVICE.md 7장의 성공 기준을 자동으로 채점하기 위한 설계입니다.
@@ -481,4 +536,6 @@ v1 이후 기능(롤백, 접근제어, 시스템 상태, 문서 검색, 범위 �
 ## 7. 미정 사항
 
 - [TBD] 민감 정보 마스킹 대상 (4장 N16): 어떤 필드(계정, IP, 키 등)를 가릴지. 가드레일(day5) 구현 단계에서 정합니다.
+- [TBD] Supervisor 아래 하위 에이전트의 HITL 중단·재개 동작 (5-7 지침 11): v1 이후 Supervisor를 조립하기 전에 `create_agent` + `HumanInTheLoopMiddleware` 하위 에이전트를 `create_supervisor`에 넣은 작은 실험으로 확인합니다. 안 되면 쓰기 도구를 담당하는 에이전트를 Supervisor 밖(최상위 에이전트)에 두는 방안을 검토합니다.
+- [TBD] 막힐 요청에 확인창이 뜨는 문제 (5-7 지침 2): 도구 노출 제한과 프롬프트로 충분한지 v1 평가(V07, V16~V18, V23 등)로 확인하고, 부족하면 확인 전에 상태·권한을 미리 검사하는 단계를 추가합니다.
 - 구현 중 새로 생기는 결정은 이곳에 추가합니다. `[가안]`으로 표시된 항목은 해당 기능을 구현하기 전에 확인합니다.

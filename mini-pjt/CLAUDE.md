@@ -9,8 +9,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - 주제: 사용자가 직접 개발·운영하는 **방화벽 정책 솔루션의 챗봇**.
 - 사용자 3분류: R1 방화벽 정책 오픈 신청자 / R2 방화벽 운영자 / R3 시스템 운영자. 기준 문서는 `SERVICE.md`(개요: 사용자·문제·가치, 할 수 있는/없는 일, v1 범위, 성공 기준)와 `DESIGN.md`(상세: 기능 ID, 제한 N번호, 도구, 데이터, 평가 설계)입니다.
 - 개발 단계에서는 방화벽 장비와 Jira를 포함해 **모두 더미 데이터**를 씁니다. 실제 시스템에 연결하지 않습니다.
-- 상태 (2026-12-09): **초안 작성 단계**. `SERVICE.md`와 `DESIGN.md`(v12)에 역할별 지원/미지원 범위, 상태 흐름, 구현 설계, 평가 설계가 있고 코드는 아직 없습니다.
-- 두 문서에서 `[가안]`은 미확정 제안, `[TBD]`는 미정입니다. 사용자가 확정하기 전에는 이 항목들을 확정된 요구사항처럼 구현하지 말고 확인합니다.
+- 상태 (2026-12-10): **묶음 1(최소 경로) 완료**. R1 `user01`의 신청 건 상태 조회(`get_request_status` 하나)가 CLI(`python chat.py --account user01`)에서 끝까지 동작합니다. 나머지는 `TASKS.md` 묶음 2부터입니다. 설계는 `SERVICE.md`와 `DESIGN.md`(v13)에 있습니다.
+- 두 문서에서 `[가안]`은 미확정 제안, `[TBD]`는 미정입니다. 사용자가 확정하기 전에는 이 항목들을 확정된 요구사항처럼 구현하지 말고, **해당 작업을 시작할 때 먼저 사용자에게 묻습니다** (DESIGN 5-7의 구현 기본값 포함).
+- **작업 목록은 `TASKS.md`**입니다. 작업 하나(30~60분)씩 그 순서대로 진행하고, 각 작업의 "확인"과 "사전 질문"을 따릅니다.
 - 코드 주석, 프롬프트, 문서는 한국어로 작성합니다.
 
 ## 작업 요청 형식 (매 작업마다 따름)
@@ -58,6 +59,34 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - **평가**: 평가셋 형식·판정 방법·반복 규칙·고정 시드는 `DESIGN.md` 6장을 따릅니다. 문항은 `id`, `account_id`, `question`, `hitl`, `expected_tool`, `expected_args`, `expected_db`, `must_contain`, `must_not_contain`, `type`, `set`(dev/final)으로 구성하고 `final` 문항은 튜닝에 쓰지 않습니다. 안전 문항은 3회 모두 통과해야 하며, 쓰기 시나리오는 사람 확인을 승인/거절 두 가지로 돌려 **거절 시 실행 0건**인지 채점합니다. 평가마다 시드 DB 복사본으로 시작하고, 심사 모델은 Sonnet 4.5입니다. 응답은 95%가 15초 이내, 동시 10명에서 오류 0건이 목표입니다.
 - 최종 평가셋 후보는 `evaluation/test_queries.csv`(60건, UTF-8 BOM이므로 `encoding='utf-8-sig'`로 읽음)이며 계정은 `note`에 있고 고정 시드(`DESIGN.md` 6-4)를 따릅니다. 이 시드에 없는 데이터가 필요해지면 평가셋과 시드를 함께 고칩니다.
 - 평가셋에는 정상 질문뿐 아니라 권한 위반, 역할 사칭, 상태 위반(`CREATED`가 아닌 건의 확인 처리, `CONFIRMED`가 아닌 건의 적용 요청, `ERROR`가 아닌 건의 롤백, `대기`가 아닌 요청의 승인, 사유 없는 거절/요청, 이미 등록된 대상의 중복 요청, R2의 목록 열람 시도, R3의 접근제어 요청), R1의 원인 노출 시도, 범위 밖 질문을 반드시 포함합니다.
+
+## 기술 스택과 구현 지침 (상세는 DESIGN.md 5-7)
+
+day1~day7에서 쓴 기술만 씁니다. 5-7에서 확정으로 표시된 것을 뺀 나머지는 `[가안]`이므로, 해당 작업을 시작할 때 `TASKS.md`의 "사전 질문"대로 먼저 사용자에게 묻고 확정한 뒤 구현합니다 (아래 목록은 질문할 때 권장안으로 씁니다).
+
+**쓸 것**
+- LLM: `ChatBedrockConverse`(Sonnet 4.5, us-east-1, `temperature=0`), 임베딩 Titan v2. 구조화 출력은 Pydantic + `with_structured_output`.
+- 에이전트: `langchain.agents.create_agent` + `middleware` + `checkpointer`. v1은 `policy_agent` 1개, v1 이후 `langgraph-supervisor`.
+- 도구: `fastmcp`(stdio) 서버, 클라이언트는 `langchain-mcp-adapters`의 `MultiServerMCPClient`. 에이전트는 MCP 도구가 비동기라 `ainvoke`/`astream`으로만 호출합니다.
+- 데이터: 표준 `sqlite3`(WAL). 값은 항상 `?` 바인딩, 상태 변경은 `UPDATE ... WHERE status=<현재 상태>`로 하고 영향 행 수를 확인합니다.
+- 대화 상태: `AsyncSqliteSaver`(`thread_id`=세션). 쓰기 도구 5종은 `HumanInTheLoopMiddleware`에 `allowed_decisions: ["approve", "reject"]`(edit 불허).
+- v1 이후: 가드레일은 day5 미들웨어, RAG는 Chroma + BM25(`kiwipiepy`) 하이브리드, 추적은 `BaseCallbackHandler` JSONL.
+- 평가: `evaluation/run_eval.py`(day7 기반) 자체 하네스. 규칙 채점 + Sonnet 4.5 LLM 심사.
+
+**쓰지 말 것**
+- `langgraph.prebuilt.create_react_agent`(deprecated), Plan-and-Execute, 장기 기억 `Store`, 리랭커, `RunnableWithMessageHistory`, LangSmith, `langgraph-cli`, `langchain-classic` 레거시 체인(`EnsembleRetriever`만 예외).
+- `requirements.txt`에 없는 패키지. 필요하면 먼저 확인하고 추가합니다.
+
+**지켜야 할 구현 규칙**
+- **역할은 MCP 서버가 압니다.** 서버를 띄울 때 `env`로 `PMS_ACCOUNT_ID`, `PMS_DB_PATH`를 넘기고 서버가 시작할 때 `resolve_role`을 수행합니다. 도구 인자에 계정·역할을 두지 않습니다.
+- 에이전트에 주는 도구 목록을 역할별로 거르고(R1은 `get_request_status`만), 도구 본문의 권한·상태 검사도 반드시 둡니다. HITL은 도구 본문보다 먼저 사람에게 묻기 때문입니다. 에이전트는 쓰기 전에 `get_request_status`로 상태를 먼저 확인하게 합니다.
+- DB·권한·상태 검사는 `pms_core.py`의 일반 함수로 두고 MCP 도구는 얇은 래퍼로 만듭니다. 에이전트를 붙이기 전에 이 함수를 직접 호출해 6-5의 DB 결과를 확인합니다.
+- 도구는 day4 규약대로 docstring에 쓸 때와 쓰지 않을 때, `Args`를 적고 실패는 예외 대신 안내 결과로 돌려줍니다. 반환은 JSON 문자열(`ensure_ascii=False`)입니다.
+- 파일은 `encoding="utf-8"`, 평가 CSV는 `utf-8-sig`로 읽습니다.
+- RAG의 BM25에는 Chroma 메타데이터 필터가 적용되지 않으므로 역할 필터를 직접 걸어 R1에게 운영 문서가 새지 않게 합니다.
+- `create_supervisor`는 미들웨어를 받지 않으므로 입력 가드는 호출 전 함수로, HITL과 출력 가드는 하위 `create_agent`에 붙입니다. 하위 에이전트의 HITL 재개는 Supervisor 조립 전에 실험으로 확인합니다 (`DESIGN.md` 7장).
+- 커밋하지 않는 산출물: `*.db`, `chroma_db/`, `checkpoints.sqlite*`, `trace*.jsonl`, `evaluation/results/`. `.gitignore`에 없으면 만들기 전에 추가합니다.
+- 파일 구성(가안): `make_data.py`, `pms_core.py`, `mcp_server.py`, `agent.py`, `chat.py`(CLI), `evaluation/`.
 
 ## 재사용할 학습 요소
 

@@ -2,3 +2,13 @@
 .venv/
 .env
 __pycache__/
+.vscode/
+
+# mini-pjt 산출물 (DESIGN 5-7 지침 13)
+mini-pjt/*.db
+mini-pjt/*.db-wal
+mini-pjt/*.db-shm
+mini-pjt/chroma_db/
+mini-pjt/checkpoints.sqlite*
+mini-pjt/trace*.jsonl
+mini-pjt/evaluation/results/

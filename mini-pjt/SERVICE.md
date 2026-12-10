@@ -1,6 +1,6 @@
 # SERVICE · Policy Monitoring System (PMS) 챗봇
 
-> 상태: **v12 (2026-12-09)**. 상세 설계(기능 ID, 제한 ID, 도구, 데이터, 평가 방법)는 [DESIGN.md](DESIGN.md)입니다.
+> 상태: **v13 (2026-12-10)** (기술 스택 요약 추가). 상세 설계(기능 ID, 제한 ID, 도구, 데이터, 평가 방법)는 [DESIGN.md](DESIGN.md)입니다.
 > 표기: 표시가 없는 항목은 서비스 소유자가 직접 말한 **확정** 내용입니다. `[가안]`은 Claude가 제안한 미확정 항목, `[TBD]`는 미정 항목입니다.
 
 ## 1. 사용자·문제·가치
@@ -55,6 +55,19 @@
 - **도구**: MCP 서버(fastmcp, stdio). v1은 위 4개이고 전체 도구 목록은 DESIGN.md 5-2입니다.
 - **데이터(더미)**: 실제 방화벽·Jira에 연결하지 않고 SQLite 더미 DB(시드 고정, 평가용 고정 시드 포함)와 더미 솔루션 시뮬레이션, 더미 Jira를 씁니다. 적용 요청 후 상태 전이는 호출 횟수 기준으로 재현됩니다.
 - **문서(RAG, v1 이후)**: 시중 방화벽 정책 관리 솔루션 공개 자료를 일반화한 마크다운 8종(제품명 없음)을 청킹, Bedrock 임베딩 후 로컬 Chroma에 저장하고 역할별로 검색 범위를 제한합니다.
+
+**기술 스택 (요약)**: day1~day7에서 배운 기술만 씁니다. 상세와 구현 지침은 DESIGN.md 5-7입니다.
+
+| 계층 | 사용 |
+|---|---|
+| LLM·임베딩 | AWS Bedrock us-east-1, Claude Sonnet 4.5(`temperature=0`), Titan Embed v2 (`langchain-aws`) |
+| 에이전트 | LangChain `create_agent` + 미들웨어(사람 확인, 가드레일), LangGraph. v1 이후 `langgraph-supervisor` |
+| 도구 | MCP 서버(`fastmcp`, stdio) + `langchain-mcp-adapters` |
+| 데이터 | SQLite(더미, 시드 고정) |
+| 대화 상태·사람 확인 | `AsyncSqliteSaver` 체크포인터, `HumanInTheLoopMiddleware` |
+| 문서 검색 (v1 이후) | Chroma + BM25(`kiwipiepy`) 하이브리드 |
+| 평가·추적 | 자체 평가 하네스(규칙 채점 + LLM 심사), 콜백 기반 JSONL 추적 |
+| 실행 | Python, 터미널 CLI (v1) |
 
 ## 6. 서비스 정책 (가드레일 요약)
 
