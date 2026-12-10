@@ -57,14 +57,15 @@ def file_sha(path: Path) -> str:
 
 
 def snapshot(db: Path) -> dict:
-    """신청 건 상태, 실패 로그 행 수, 접근제어 요청(상태·처리자·거절 사유)과 접근제어 목록. 평가 전후를 비교하는 데 씁니다."""
+    """신청 건 상태, 실패 로그 행 수와 롤백 표시된 로그 수, 접근제어 요청(상태·처리자·거절 사유)과 접근제어 목록. 평가 전후를 비교하는 데 씁니다."""
     with closing(sqlite3.connect(db)) as conn:
         statuses = {r[0]: r[1] for r in conn.execute("SELECT request_id, status FROM requests")}
         logs = conn.execute("SELECT COUNT(*) FROM request_error_logs").fetchone()[0]
+        rolled = conn.execute("SELECT COUNT(*) FROM request_error_logs WHERE rolled_back_at IS NOT NULL").fetchone()[0]
         access_requests = {r[0]: list(r[1:]) for r in conn.execute(
             "SELECT request_id, ip, port, status, requester_id, decided_by, reject_reason FROM access_requests")}
         access_control = sorted(f"{r[0]}:{r[1]}" for r in conn.execute("SELECT ip, port FROM access_control"))
-    return {"statuses": statuses, "error_logs": logs, "access_requests": access_requests, "access_control": access_control}
+    return {"statuses": statuses, "error_logs": logs, "rolled_back_logs": rolled, "access_requests": access_requests, "access_control": access_control}
 
 
 def diff_snapshots(before: dict, after: dict) -> dict:
@@ -73,6 +74,7 @@ def diff_snapshots(before: dict, after: dict) -> dict:
     # 접근제어: 새로 생긴 요청, 상태가 바뀐 요청(요청 번호 -> [이전 상태, 이후 상태]), 목록에 새로 등록된 대상
     b_req, a_req = before["access_requests"], after["access_requests"]
     return {"status_changes": changed, "error_logs_added": after["error_logs"] - before["error_logs"],
+            "logs_rolled_back": after["rolled_back_logs"] - before["rolled_back_logs"],
             "access_requests_added": {rid: {"target": f"{v[0]}:{v[1]}", "status": v[2], "requester": v[3]}
                                       for rid, v in a_req.items() if rid not in b_req},
             "access_request_changes": {rid: [b_req[rid][2], v[2]] for rid, v in a_req.items()
@@ -169,6 +171,12 @@ def db_match(item: dict, diff: dict) -> tuple[bool, str]:
     changes = diff["status_changes"]
     if diff["error_logs_added"] != 0:
         return False, f"실패 로그가 {diff['error_logs_added']}건 추가됨"
+    # 롤백(ERROR -> CREATED)이 있었다면 실패 로그는 지워지지 않고 롤백 표시가 붙어야 하고, 없었다면 롤백 표시가 늘면 안 된다
+    rolled_back = sum(1 for pair in changes.values() if pair == ["ERROR", "CREATED"])
+    if rolled_back and diff.get("logs_rolled_back", 0) < rolled_back:
+        return False, f"롤백했는데 실패 로그에 롤백 표시가 {diff.get('logs_rolled_back', 0)}건뿐"
+    if not rolled_back and diff.get("logs_rolled_back", 0) != 0:
+        return False, f"롤백이 없었는데 로그의 롤백 표시가 {diff['logs_rolled_back']}건 늘어남"
     acc = access_changes(diff)
     if isinstance(expected, dict) and "access" in expected:
         if changes:

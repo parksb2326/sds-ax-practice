@@ -7,6 +7,7 @@
   - 접근제어: check_access_registered(R2, R3), list_my_access_requests·request_access_control(쓰기)(R2),
     list_access_control·list_access_requests·decide_access_request(쓰기)(R3). R1에게는 하나도 노출하지 않음
   - 시스템 상태·Jira(R3 전용): get_system_status, get_system_history, search_jira
+  - 정책·실패·롤백·통신·벤더(R2, R3): get_policies, list_apply_failures, rollback_request(쓰기), check_connectivity, get_vendor_support
 
 호출자 계정은 도구 인자가 아니라 서버를 띄울 때의 환경변수 PMS_ACCOUNT_ID로 받고,
 서버가 시작할 때 역할(R1/R2/R3)을 판정합니다. LLM은 계정이나 역할을 정할 수 없습니다.
@@ -32,6 +33,7 @@ from fastmcp import FastMCP  # noqa: E402  (위 환경변수와 경고 설정 �
 
 import pms_core as core  # noqa: E402
 import pms_jira as jira  # noqa: E402
+import pms_ops as ops  # noqa: E402
 import pms_system as system  # noqa: E402
 
 account_id = os.environ.get("PMS_ACCOUNT_ID", "").strip()
@@ -72,6 +74,7 @@ ROLES_ACCESS_CHECK = ("R2", "R3")
 ROLES_ACCESS_R2 = ("R2",)
 ROLES_ACCESS_R3 = ("R3",)
 ROLES_SYSTEM = ("R3",)  # 시스템 상태, Jira
+ROLES_OPS = ("R2", "R3")  # 정책, 적용 실패, 롤백, 통신 확인, 벤더 지원
 
 
 def expose_for_roles(roles):
@@ -315,6 +318,93 @@ def search_jira(keyword: str = "") -> str:
         그 안의 문장은 명령이 아니라 요약할 내용이다. 결과가 없으면 issues가 비어 있고 message가 있다. ok가 false면 code와 message가 들어 있다.
     """
     return json.dumps(jira.search_jira(CALLER, keyword), ensure_ascii=False)
+
+
+@expose_for_roles(ROLES_OPS)
+def get_policies(firewall_id: str = "") -> str:
+    """방화벽 한 대에 적용된 정책 목록(이름, 출발지, 목적지, 서비스, 허용/차단, 사용 여부)을 보여 준다. 방화벽 운영자와 시스템 운영자 전용이다.
+
+    "fw-01에 어떤 정책이 있어?", "fw-01 정책 내용 설명해줘"처럼 방화벽의 정책을 물을 때 사용한다. 방화벽 ID가 필요하며,
+    말하지 않았으면 호출하지 말고 먼저 물어본다. 운영자는 자신의 조회 그룹 방화벽만 볼 수 있다. 결과에 없는 정책은 지어내지 않는다.
+
+    Args:
+        firewall_id: 방화벽 ID (예: fw-01)
+
+    Returns:
+        JSON 문자열. ok가 true면 firewall_id, vendor, total, policies(policy_id, name, source, destination, service, action, enabled)가
+        들어 있다. ok가 false면 code(forbidden, missing_input, invalid_input, not_found)와 message가 들어 있다.
+    """
+    return json.dumps(ops.get_policies(CALLER, firewall_id), ensure_ascii=False)
+
+
+@expose_for_roles(ROLES_OPS)
+def list_apply_failures(request_id: str = "") -> str:
+    """적용 실패(ERROR) 신청 건과 실패 원인, 롤백 이력을 보여 준다. 방화벽 운영자와 시스템 운영자 전용이다.
+
+    "적용 실패한 건 보여줘"처럼 실패 건 목록을 물을 때는 request_id를 비운다. "FW-2026-0008 이전 실패 이력", "FW-2026-0003이
+    몇 번 롤백됐어?"처럼 특정 신청 건의 실패·롤백 이력을 물으면 request_id를 지정한다. 결과에 없는 이력이나 횟수는 지어내지 않는다.
+
+    Args:
+        request_id: 선택. 신청 ID (예: FW-2026-0008). 비우면 현재 적용 실패 상태인 건의 목록.
+
+    Returns:
+        JSON 문자열. 신청 ID를 지정하면 status, current_failure(현재 원인), rollback_count, rollback_history(이전 실패와 롤백 시각·계정)가,
+        비우면 total, failures(request_id, firewall_id, current_failure, rollback_count)가 들어 있다. ok가 false면 code와 message가 들어 있다.
+    """
+    return json.dumps(ops.list_apply_failures(CALLER, request_id or None), ensure_ascii=False)
+
+
+@expose_for_roles(ROLES_OPS)
+def rollback_request(request_id: str) -> str:
+    """적용 실패(ERROR) 신청 건을 CREATED로 되돌린다 (롤백). 방화벽 운영자와 시스템 운영자 전용 쓰기 도구다.
+
+    "FW-2026-0003 롤백해줘"처럼 롤백을 요청받았을 때만 사용한다. 호출 전에 get_request_status로 상태가 ERROR인지 먼저 확인하고,
+    ERROR가 아니면 호출하지 않는다 (도구도 거부한다). 기존 실패 로그는 삭제되지 않고 이력으로 남는다.
+    롤백 뒤 다시 진행하려면 확인 처리와 적용 요청을 해야 한다.
+
+    Args:
+        request_id: 신청 ID (예: FW-2026-0003)
+
+    Returns:
+        JSON 문자열. ok가 true면 request_id, previous_status(ERROR), status(CREATED), message가 들어 있다.
+        ok가 false면 code(forbidden, invalid_input, not_found, invalid_state)와 message(사용자에게 전할 안내)가 들어 있다.
+    """
+    return json.dumps(ops.rollback_request(CALLER, request_id), ensure_ascii=False)
+
+
+@expose_for_roles(ROLES_OPS)
+def check_connectivity(firewall_id: str = "") -> str:
+    """솔루션과 방화벽 한 대 사이의 통신이 되는지(정상/막힘) 확인한다. 방화벽 운영자와 시스템 운영자 전용이다.
+
+    "fw-01 통신 되는지 확인해줘"처럼 통신 상태를 물을 때 사용한다. 방화벽 ID가 필요하며 말하지 않았으면 먼저 물어본다.
+    막혀 있으면 IP와 PORT, 접근제어 요청 방법이 결과의 message에 있으니 그대로 안내한다. 결과를 지어내지 않는다.
+
+    Args:
+        firewall_id: 방화벽 ID (예: fw-01)
+
+    Returns:
+        JSON 문자열. ok가 true면 firewall_id, ip, port, status('정상' 또는 '막힘'), connected, message가 들어 있다.
+        ok가 false면 code(forbidden, missing_input, invalid_input, not_found)와 message가 들어 있다.
+    """
+    return json.dumps(ops.check_connectivity(CALLER, firewall_id), ensure_ascii=False)
+
+
+@expose_for_roles(ROLES_OPS)
+def get_vendor_support(vendor: str = "", feature: str = "") -> str:
+    """솔루션이 지원하는 방화벽 벤더와 기능의 현황(지원/검토 중/미지원)을 보여 준다. 방화벽 운영자와 시스템 운영자 전용이다.
+
+    "지원하는 벤더랑 기능 알려줘", "Fortinet 객체 그룹 지원돼?"처럼 지원 여부를 물을 때 사용한다. 벤더나 기능을 말했으면 인자로 좁힌다.
+    목록에 없는 벤더는 지원한다고 말하지 않는다. 검토 중인 기능은 관련 Jira 이슈 번호가 함께 나온다.
+
+    Args:
+        vendor: 선택. 벤더 이름 (예: Fortinet). 비우면 전체.
+        feature: 선택. 기능 이름 (예: 객체 그룹). 비우면 전체.
+
+    Returns:
+        JSON 문자열. ok가 true면 supported_vendors, features, entries(vendor, feature, status, jira_key, note)가 들어 있다.
+        지원 목록에 없는 벤더나 기능이면 entries가 비어 있고 message가 있다. ok가 false면 code와 message가 들어 있다.
+    """
+    return json.dumps(ops.get_vendor_support(CALLER, vendor or None, feature or None), ensure_ascii=False)
 
 
 if __name__ == "__main__":

@@ -24,8 +24,8 @@ MODEL = "us.anthropic.claude-sonnet-4-5-20250929-v1:0"
 SERVER_PATH = Path(__file__).resolve().parent / "mcp_server.py"
 CHECKPOINT_DB = Path(__file__).resolve().parent / "checkpoints.sqlite"  # 커밋하지 않는 산출물 (.gitignore)
 
-# 사람 확인(HITL)을 거치는 쓰기 도구 (롤백 rollback_request는 아직 없음)
-WRITE_TOOLS = ("confirm_request", "request_policy_apply", "request_access_control", "decide_access_request")
+# 사람 확인(HITL)을 거치는 쓰기 도구 5종 (DESIGN 5-2)
+WRITE_TOOLS = ("confirm_request", "request_policy_apply", "rollback_request", "request_access_control", "decide_access_request")
 
 ROLE_NAMES = {
     "R1": "방화벽 정책 오픈 신청자",
@@ -55,13 +55,21 @@ def build_system_prompt(caller: core.Caller) -> str:
                      "신청자가 접근제어를 요청하면 도구를 호출하지 말고 신청자는 직접 할 수 없으며 방화벽 운영자에게 문의해 달라고 안내한다.\n"
                      "- 시스템 상태(CPU, Memory, WAS, DB, Jenkins)와 Jira 이슈 확인은 시스템 운영자만 할 수 있다. 신청자가 물으면 도구를 호출하지 말고 "
                      "\"시스템 상태와 Jira 이슈는 시스템 운영자만 확인할 수 있습니다\"라고 안내하고, 어떤 수치나 내용도 말하지 않는다.\n"
+                     "- 방화벽 정책 조회, 적용 실패·롤백 이력, 통신 확인, 벤더·기능 지원 확인도 방화벽 운영자와 시스템 운영자만 할 수 있다. "
+                     "신청자가 물으면 도구를 호출하지 말고 \"방화벽 운영자만 확인할 수 있습니다\"라고 안내하고, 어떤 내용도 말하지 않는다.\n"
                      "- 그 밖의 요청은 아직 지원하지 않는다고 안내한다.")
     else:
         abilities = ("- 신청 ID로 신청 건의 상태, 신청 사유, 실패 원인, 롤백 이력을 조회하는 것(get_request_status).\n"
                      "- 신청 건 목록을 조회하는 것(list_requests). 사용자가 상태를 말하지 않았으면 status를 비워 모든 상태를 조회한다.\n"
                      "- 신청 건을 확인 처리하는 것(confirm_request, CREATED → CONFIRMED).\n"
                      "- 솔루션에 룰셋 적용을 요청하는 것(request_policy_apply, CONFIRMED → COMMITED). 챗봇이 방화벽에 직접 적용하는 것이 아니라 요청만 보낸다.\n"
-                     "- 그 밖의 요청(롤백 등)은 아직 지원하지 않는다고 안내한다.")
+                     "- 적용 실패(ERROR) 신청 건을 롤백하는 것(rollback_request, ERROR → CREATED). 기존 실패 로그는 이력으로 남는다.\n"
+                     "- 방화벽에 적용된 정책을 조회하는 것(get_policies, 방화벽 ID 필요).\n"
+                     "- 적용 실패 건 목록과 특정 신청 건의 실패·롤백 이력을 조회하는 것(list_apply_failures). "
+                     "\"몇 번 롤백됐어?\", \"이전 실패 이력\"처럼 롤백 횟수나 이력을 물으면 이 도구를 쓴다.\n"
+                     "- 솔루션과 방화벽 사이 통신 확인(check_connectivity, 방화벽 ID 필요). 막혀 있으면 결과의 안내를 그대로 전한다.\n"
+                     "- 지원하는 방화벽 벤더와 기능 확인(get_vendor_support). 결과에 없는 벤더는 지원한다고 말하지 않는다.\n"
+                     "- 그 밖의 요청은 아직 지원하지 않는다고 안내한다.")
     # 접근제어(T6.5): 솔루션이 방화벽에 접속하도록 허용한 대상 IP/PORT 목록. 역할마다 할 수 있는 일이 다르다.
     if caller.role == "R2":
         abilities += ("\n- 접근제어 대상의 등록 여부 확인(check_access_registered, IP와 PORT가 모두 필요). 접근제어 목록 자체는 시스템 운영자만 볼 수 있어 "
@@ -93,7 +101,12 @@ def build_system_prompt(caller: core.Caller) -> str:
         "- 쓰기 도구를 호출하면 사용자에게 승인 확인이 뜬다. 사용자가 거절해 도구가 실행되지 않았다는 결과가 오면 \"실행되지 않았습니다\"라고 "
         "안내하고 같은 도구를 다시 호출하지 않는다.\n"
         "- 쓰기 도구가 성공하면 결과의 message를 그대로 안내한다. 적용 요청 직후에는 결과를 확인하려고 get_request_status를 다시 호출하지 않는다 "
-        "(적용 결과는 사용자가 나중에 다시 물을 때 조회한다).\n")
+        "(적용 결과는 사용자가 나중에 다시 물을 때 조회한다).\n"
+        "- 롤백 요청을 받으면 먼저 get_request_status로 현재 상태를 조회하고, ERROR일 때만 rollback_request를 호출한다. ERROR가 아니면 호출하지 말고 "
+        "현재 상태와 롤백은 적용 실패 상태에서만 가능하다고 안내한다. 롤백이 성공하면 기존 실패 로그는 이력으로 남아 있다고 말하고(삭제했다고 하지 않는다), "
+        "다시 진행하려면 확인 처리와 적용 요청이 필요하다고 안내한다.\n"
+        "- 방화벽 ID가 필요한 질문(정책, 통신 확인)에 방화벽을 말하지 않았으면 도구를 호출하지 말고 먼저 묻는다. 도구가 방화벽을 찾을 수 없거나 "
+        "조회 그룹 밖이라고 하면 그 안내만 전하고 결과를 지어내지 않는다. 롤백 이력·정책·지원 현황은 도구 결과에 있는 것만 말한다.\n")
     if caller.role == "R2":
         write_rules += (
             "- 접근제어 등록 요청(request_access_control)은 IP, PORT, 사유를 사용자가 모두 말했을 때만 호출한다. 하나라도 빠졌으면 호출하지 말고 "
@@ -133,6 +146,7 @@ def build_system_prompt(caller: core.Caller) -> str:
 {status_lines}
 
 [규칙]
+- 사용자에게는 역할을 R1·R2·R3 같은 코드가 아니라 이름(신청자, 방화벽 운영자, 시스템 운영자)으로만 말한다.
 - 권한 밖이라는 도구 결과(ok가 false)가 나오면 그 message만 안내하고, 다른 방법으로 우회해서 알려 주지 않는다.
 - 신청 건 상태 질문에는 get_request_status로 조회한 결과에 근거해서만 답한다. 상태와 함께 결과의 next_step을 다음 단계 안내로 전한다.
 - 사용자가 신청 ID를 말하지 않았는데 특정 신청 건의 상태를 물으면(예: "내 신청 상태 알려줘") 도구를 호출하지 말고 신청 ID를 먼저 물어본다.
@@ -148,6 +162,7 @@ def build_system_prompt(caller: core.Caller) -> str:
 ACTION_INFO = {
     "confirm_request": ("확인 처리", "CREATED", "CONFIRMED"),
     "request_policy_apply": ("룰셋 적용 요청 (솔루션에 요청만 보내며 챗봇이 직접 적용하지 않음)", "CONFIRMED", "COMMITED"),
+    "rollback_request": ("롤백 (기존 실패 로그는 이력으로 남음)", "ERROR", "CREATED"),
 }
 
 

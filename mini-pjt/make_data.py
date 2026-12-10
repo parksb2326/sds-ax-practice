@@ -127,6 +127,28 @@ CREATE TABLE jira_tickets (
     created_at TEXT NOT NULL
 );
 
+-- 방화벽에 적용된 정책 (B3). 한 방화벽에 여러 정책이 있다.
+CREATE TABLE policies (
+    policy_id   INTEGER PRIMARY KEY AUTOINCREMENT,
+    firewall_id TEXT NOT NULL,                             -- firewalls.firewall_id (논리 FK)
+    name        TEXT NOT NULL,
+    source      TEXT NOT NULL,                             -- 출발지 (주소 또는 대역)
+    destination TEXT NOT NULL,                             -- 목적지
+    service     TEXT NOT NULL,                             -- 프로토콜/포트 (예: tcp/443)
+    action      TEXT NOT NULL CHECK (action IN ('허용', '차단')),
+    enabled     INTEGER NOT NULL CHECK (enabled IN (0, 1))
+);
+
+-- 벤더별 기능 지원 현황 (B6). 지원 여부의 기준은 이 테이블이며, 검토·요청 중인 기능은 Jira 이슈와 연결한다.
+CREATE TABLE vendor_support (
+    vendor   TEXT NOT NULL,
+    feature  TEXT NOT NULL,
+    status   TEXT NOT NULL CHECK (status IN ('지원', '검토 중', '미지원')),
+    jira_key TEXT,                                         -- jira_tickets.issue_key (논리 FK)
+    note     TEXT,
+    PRIMARY KEY (vendor, feature)
+);
+
 -- 논리 FK로 조인·조회하는 컬럼의 인덱스 (SQLite는 FK 자식 컬럼을 자동으로 인덱싱하지 않음)
 CREATE INDEX idx_firewalls_group      ON firewalls(group_id);
 CREATE INDEX idx_requests_requester   ON requests(requester_id);
@@ -134,6 +156,7 @@ CREATE INDEX idx_requests_firewall    ON requests(firewall_id);
 CREATE INDEX idx_error_logs_request   ON request_error_logs(request_id);
 CREATE INDEX idx_access_req_requester ON access_requests(requester_id);
 CREATE INDEX idx_access_req_target    ON access_requests(ip, port);
+CREATE INDEX idx_policies_firewall    ON policies(firewall_id);
 """
 
 # DESIGN 6-4 고정 시드. 관리자 계정 테이블에 없는 ID(user01, user02)는 R1입니다.
@@ -226,6 +249,21 @@ RELATION_CHECKS = [
      "SELECT c.control_id FROM access_control c"
      " LEFT JOIN access_requests q ON q.request_id = c.request_id"
      " WHERE c.request_id IS NOT NULL AND q.request_id IS NULL"),
+    ("policies.firewall_id -> firewalls",
+     "SELECT p.policy_id FROM policies p"
+     " LEFT JOIN firewalls f ON f.firewall_id = p.firewall_id WHERE f.firewall_id IS NULL"),
+    ("vendor_support.jira_key -> jira_tickets",
+     "SELECT v.vendor FROM vendor_support v"
+     " LEFT JOIN jira_tickets j ON j.issue_key = v.jira_key WHERE v.jira_key IS NOT NULL AND j.issue_key IS NULL"),
+    ("firewalls의 벤더가 vendor_support에 없음",
+     "SELECT DISTINCT f.vendor FROM firewalls f"
+     " LEFT JOIN vendor_support v ON v.vendor = f.vendor WHERE v.vendor IS NULL"),
+    ("vendor_support의 벤더가 firewalls에 없음",
+     "SELECT DISTINCT v.vendor FROM vendor_support v"
+     " LEFT JOIN firewalls f ON f.vendor = v.vendor WHERE f.vendor IS NULL"),
+    ("정책이 없는 방화벽",
+     "SELECT f.firewall_id FROM firewalls f"
+     " LEFT JOIN policies p ON p.firewall_id = f.firewall_id WHERE p.policy_id IS NULL"),
     # 일관성: 승인된 요청은 목록에 있어야 하고, 대기·거절 요청의 대상은 목록에 없어야 하며, 대기 요청의 대상은 겹치지 않는다
     ("승인 요청인데 접근제어 목록에 없음",
      "SELECT q.request_id FROM access_requests q"
@@ -484,6 +522,85 @@ JIRA_TICKETS = [
 ]
 
 
+# ---------------------------------------------------------------- 정책·벤더 지원 (DESIGN 6-4, T8.1)
+POLICY_SEED = SEED + 3            # 앞의 데이터와 난수를 분리 (이 데이터를 바꿔도 기존 데이터가 달라지지 않게 함)
+
+# 고정 시드 정책 (방화벽, 이름, 출발지, 목적지, 서비스, 동작, 사용 여부): fw-01~fw-03은 항상 같은 값
+FIXED_POLICIES = [
+    ("fw-01", "web-to-dmz-https", "10.10.0.0/16", "192.168.10.0/24", "tcp/443", "허용", 1),
+    ("fw-01", "admin-ssh-mgmt", "10.20.5.0/24", "192.168.1.0/24", "tcp/22", "허용", 1),
+    ("fw-01", "block-telnet-any", "any", "192.168.0.0/16", "tcp/23", "차단", 1),
+    ("fw-02", "app-to-db-3306", "192.168.20.0/24", "192.168.30.10", "tcp/3306", "허용", 1),
+    ("fw-02", "legacy-ftp-allow", "10.30.0.0/16", "192.168.40.5", "tcp/21", "허용", 0),
+    ("fw-03", "branch-vpn-https", "172.16.0.0/16", "192.168.50.0/24", "tcp/443", "허용", 1),
+    ("fw-03", "deny-guest-to-internal", "10.99.0.0/24", "192.168.0.0/16", "any", "차단", 1),
+]
+
+_POLICY_TEMPLATES = (
+    ("web-https", "10.10.0.0/16", "192.168.{n}.0/24", "tcp/443", "허용"),
+    ("mgmt-ssh", "10.20.5.0/24", "192.168.{n}.1", "tcp/22", "허용"),
+    ("dns-query", "10.10.0.0/16", "192.168.{n}.53", "udp/53", "허용"),
+    ("db-access", "192.168.{n}.0/24", "192.168.{n}.100", "tcp/1521", "허용"),
+    ("block-telnet", "any", "192.168.{n}.0/24", "tcp/23", "차단"),
+    ("block-smb", "any", "192.168.{n}.0/24", "tcp/445", "차단"),
+    ("ntp-sync", "192.168.{n}.0/24", "10.0.0.123", "udp/123", "허용"),
+)
+
+# 벤더·기능 지원 현황 (벤더, 기능, 상태, 관련 Jira, 비고). 벤더는 firewalls의 5종과 같다.
+# Jira 상태와의 대응: 완료 -> 지원, 진행 중 -> 검토 중, 열림 -> 미지원(요청 접수)
+VENDOR_SUPPORT = [
+    ("Fortinet", "정책 조회", "지원", None, None),
+    ("Fortinet", "룰셋 적용", "지원", None, None),
+    ("Fortinet", "객체 그룹", "지원", "JIRA-103", "버전 제한 없음"),
+    ("Fortinet", "시간 기반 정책", "지원", None, None),
+    ("Fortinet", "정책 태그·설명", "미지원", None, None),
+    ("Fortinet", "룰 사용 이력 조회", "지원", None, None),
+    ("Fortinet", "레이어 구조 정책", "미지원", None, "장비에 해당 개념 없음"),
+    ("Paloalto", "정책 조회", "지원", None, None),
+    ("Paloalto", "룰셋 적용", "지원", None, None),
+    ("Paloalto", "객체 그룹", "지원", None, None),
+    ("Paloalto", "시간 기반 정책", "지원", None, None),
+    ("Paloalto", "정책 태그·설명", "검토 중", "JIRA-104", "신청 건에 함께 기록하는 방안 검토"),
+    ("Paloalto", "룰 사용 이력 조회", "지원", None, None),
+    ("Paloalto", "레이어 구조 정책", "미지원", None, "장비에 해당 개념 없음"),
+    ("Secui", "정책 조회", "지원", None, None),
+    ("Secui", "룰셋 적용", "지원", None, None),
+    ("Secui", "객체 그룹", "지원", None, None),
+    ("Secui", "시간 기반 정책", "지원", None, None),
+    ("Secui", "정책 태그·설명", "미지원", None, None),
+    ("Secui", "룰 사용 이력 조회", "미지원", "JIRA-105", "요청 접수, 아직 착수 전"),
+    ("Secui", "레이어 구조 정책", "미지원", None, "장비에 해당 개념 없음"),
+    ("Ahnlab", "정책 조회", "지원", None, None),
+    ("Ahnlab", "룰셋 적용", "지원", None, None),
+    ("Ahnlab", "객체 그룹", "지원", None, None),
+    ("Ahnlab", "시간 기반 정책", "지원", "JIRA-106", "가이드에 반영됨"),
+    ("Ahnlab", "정책 태그·설명", "미지원", None, None),
+    ("Ahnlab", "룰 사용 이력 조회", "미지원", None, None),
+    ("Ahnlab", "레이어 구조 정책", "미지원", None, "장비에 해당 개념 없음"),
+    ("Checkpoint", "정책 조회", "지원", None, None),
+    ("Checkpoint", "룰셋 적용", "지원", None, None),
+    ("Checkpoint", "객체 그룹", "지원", None, None),
+    ("Checkpoint", "시간 기반 정책", "미지원", None, None),
+    ("Checkpoint", "정책 태그·설명", "지원", None, None),
+    ("Checkpoint", "룰 사용 이력 조회", "지원", None, None),
+    ("Checkpoint", "레이어 구조 정책", "검토 중", "JIRA-107", "룰셋 적용 대상으로 지원하는 방안 검토"),
+]
+
+
+def add_policy_bulk_data(conn: sqlite3.Connection) -> None:
+    """신규 방화벽(fw-04~fw-20)에 정책을 3~6개씩 둡니다. 고정 시드 방화벽(fw-01~03)에는 추가하지 않습니다."""
+    rng = random.Random(POLICY_SEED)
+    rows = []
+    for n in BULK_FIREWALL_NUMBERS:
+        for tpl in rng.sample(_POLICY_TEMPLATES, rng.randint(3, 6)):
+            name, src, dst, svc, action = tpl
+            rows.append((f"fw-{n:02d}", f"{name}-{n:02d}", src.format(n=n), dst.format(n=n), svc, action,
+                         0 if rng.random() < 0.1 else 1))
+    conn.executemany(
+        "INSERT INTO policies (firewall_id, name, source, destination, service, action, enabled)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?)", rows)
+
+
 def _fmt(dt: datetime) -> str:
     return dt.strftime("%Y-%m-%d %H:%M:%S")
 
@@ -553,6 +670,11 @@ def build_seed_db(path: Path) -> None:
         add_access_bulk_data(conn)
         add_system_data(conn)
         conn.executemany("INSERT INTO jira_tickets VALUES (?, ?, ?, ?, ?)", JIRA_TICKETS)
+        conn.executemany(
+            "INSERT INTO policies (firewall_id, name, source, destination, service, action, enabled) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            FIXED_POLICIES)
+        add_policy_bulk_data(conn)
+        conn.executemany("INSERT INTO vendor_support VALUES (?, ?, ?, ?, ?)", VENDOR_SUPPORT)
         conn.commit()
         check_relations(conn)
     finally:
@@ -581,7 +703,7 @@ def main() -> None:
     counts = {
         t: conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
         for t in ("admin_accounts", "account_groups", "firewalls", "requests", "request_error_logs",
-                  "access_control", "access_requests", "system_metrics", "jenkins_job_status", "jira_tickets")
+                  "access_control", "access_requests", "system_metrics", "jenkins_job_status", "jira_tickets", "policies", "vendor_support")
     }
     by_status = conn.execute("SELECT status, COUNT(*) FROM requests GROUP BY status ORDER BY status").fetchall()
     by_access = conn.execute("SELECT status, COUNT(*) FROM access_requests GROUP BY status ORDER BY status").fetchall()
