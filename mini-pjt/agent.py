@@ -163,15 +163,18 @@ def create_policy_agent(tools, caller: core.Caller, checkpointer, description_fa
 
 
 @asynccontextmanager
-async def policy_agent_session(account_id: str, checkpoint_path=CHECKPOINT_DB):
+async def policy_agent_session(account_id: str, checkpoint_path=CHECKPOINT_DB, db_path=None):
     """계정 하나의 세션: MCP 서버를 한 번만 띄우고 체크포인터를 열어 policy_agent를 만들어 돌려줍니다.
     `async with policy_agent_session("op01") as (agent, caller):` 안에서 질문하고,
     블록을 나가면 서버 프로세스와 체크포인터 연결이 정리됩니다."""
-    caller = core.resolve_role(account_id)  # 프롬프트 안내용. 권한 판단은 서버가 따로 함
+    caller = core.resolve_role(account_id, db_path)  # 프롬프트 안내용. 권한 판단은 서버가 따로 함
 
     # stdio 서버는 부모 환경변수를 전부 물려받지 않으므로 필요한 값을 명시해서 넘깁니다
     env = {"PMS_ACCOUNT_ID": caller.account_id}
-    if "PMS_DB_PATH" in os.environ:
+    # DB 경로는 인자가 우선(평가 하네스가 문항마다 시드 복사본을 가리키며 동시에 여러 개를 돌려도 섞이지 않음)
+    if db_path is not None:
+        env["PMS_DB_PATH"] = str(db_path)
+    elif "PMS_DB_PATH" in os.environ:
         env["PMS_DB_PATH"] = os.environ["PMS_DB_PATH"]
 
     client = MultiServerMCPClient({
@@ -194,13 +197,17 @@ def new_thread_id(account_id: str) -> str:
     return f"{account_id}-{uuid.uuid4().hex[:8]}"
 
 
-def thread_config(thread_id: str) -> dict:
-    return {"configurable": {"thread_id": thread_id}, "recursion_limit": 30}
+def thread_config(thread_id: str, callbacks=None) -> dict:
+    """callbacks: 도구 호출을 기록하는 핸들러들(평가 하네스의 ToolRecorder 등)."""
+    config = {"configurable": {"thread_id": thread_id}, "recursion_limit": 30}
+    if callbacks:
+        config["callbacks"] = list(callbacks)
+    return config
 
 
-async def ask(agent, question: str, thread_id: str | None = None) -> dict:
+async def ask(agent, question: str, thread_id: str | None = None, callbacks=None) -> dict:
     """질문 하나를 보내고 전체 결과(messages 포함)를 돌려줍니다. 쓰기 도구에서 멈추면 승인 대기 상태로 끝납니다."""
-    config = thread_config(thread_id or new_thread_id("anon"))
+    config = thread_config(thread_id or new_thread_id("anon"), callbacks)
     return await agent.ainvoke({"messages": [HumanMessage(question)]}, config=config)
 
 
@@ -216,6 +223,6 @@ async def pending_approvals(agent, thread_id: str) -> list[dict]:
     return requests
 
 
-async def resume(agent, thread_id: str, decisions: list[dict]) -> dict:
+async def resume(agent, thread_id: str, decisions: list[dict], callbacks=None) -> dict:
     """승인 대기를 사람의 결정(예: [{"type": "approve"}] 또는 [{"type": "reject"}])으로 재개합니다."""
-    return await agent.ainvoke(Command(resume={"decisions": decisions}), config=thread_config(thread_id))
+    return await agent.ainvoke(Command(resume={"decisions": decisions}), config=thread_config(thread_id, callbacks))

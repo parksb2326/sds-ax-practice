@@ -49,9 +49,10 @@ def db_path() -> Path:
     return Path(os.environ.get("PMS_DB_PATH", DEFAULT_DB))
 
 
-def connect() -> sqlite3.Connection:
-    """짧게 쓰고 닫는 연결. 호출하는 쪽이 `with closing(connect()) as conn:`으로 씁니다."""
-    conn = sqlite3.connect(db_path(), timeout=5)
+def connect(db=None) -> sqlite3.Connection:
+    """짧게 쓰고 닫는 연결. 호출하는 쪽이 `with closing(connect()) as conn:`으로 씁니다.
+    db를 주면 그 파일을, 없으면 환경변수 PMS_DB_PATH(기본 firewall_dummy.db)를 씁니다."""
+    conn = sqlite3.connect(db or db_path(), timeout=5)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     return conn
@@ -68,13 +69,13 @@ class Caller:
     groups: tuple[str, ...] = ()
 
 
-def resolve_role(account_id: str) -> Caller:
+def resolve_role(account_id: str, db=None) -> Caller:
     """계정 ID를 관리자 계정 테이블에서 찾아 역할을 정합니다 (DESIGN 1장).
     테이블에 없으면 R1, 있으면 R2, 권한이 system이면 R3."""
     account_id = (account_id or "").strip()
     if not account_id:
         raise ValueError("계정 ID가 비어 있습니다.")
-    with closing(connect()) as conn:
+    with closing(connect(db)) as conn:
         row = conn.execute(
             "SELECT permission FROM admin_accounts WHERE account_id = ?", (account_id,)
         ).fetchone()
