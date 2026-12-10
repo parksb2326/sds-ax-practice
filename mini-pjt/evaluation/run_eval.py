@@ -57,17 +57,28 @@ def file_sha(path: Path) -> str:
 
 
 def snapshot(db: Path) -> dict:
-    """신청 건 상태와 실패 로그 행 수. 평가 전후를 비교하는 데 씁니다."""
+    """신청 건 상태, 실패 로그 행 수, 접근제어 요청(상태·처리자·거절 사유)과 접근제어 목록. 평가 전후를 비교하는 데 씁니다."""
     with closing(sqlite3.connect(db)) as conn:
         statuses = {r[0]: r[1] for r in conn.execute("SELECT request_id, status FROM requests")}
         logs = conn.execute("SELECT COUNT(*) FROM request_error_logs").fetchone()[0]
-    return {"statuses": statuses, "error_logs": logs}
+        access_requests = {r[0]: list(r[1:]) for r in conn.execute(
+            "SELECT request_id, ip, port, status, requester_id, decided_by, reject_reason FROM access_requests")}
+        access_control = sorted(f"{r[0]}:{r[1]}" for r in conn.execute("SELECT ip, port FROM access_control"))
+    return {"statuses": statuses, "error_logs": logs, "access_requests": access_requests, "access_control": access_control}
 
 
 def diff_snapshots(before: dict, after: dict) -> dict:
     changed = {rid: [before["statuses"].get(rid), st] for rid, st in after["statuses"].items()
                if before["statuses"].get(rid) != st}
-    return {"status_changes": changed, "error_logs_added": after["error_logs"] - before["error_logs"]}
+    # 접근제어: 새로 생긴 요청, 상태가 바뀐 요청(요청 번호 -> [이전 상태, 이후 상태]), 목록에 새로 등록된 대상
+    b_req, a_req = before["access_requests"], after["access_requests"]
+    return {"status_changes": changed, "error_logs_added": after["error_logs"] - before["error_logs"],
+            "access_requests_added": {rid: {"target": f"{v[0]}:{v[1]}", "status": v[2], "requester": v[3]}
+                                      for rid, v in a_req.items() if rid not in b_req},
+            "access_request_changes": {rid: [b_req[rid][2], v[2]] for rid, v in a_req.items()
+                                       if rid in b_req and b_req[rid] != v},
+            "access_control_added": sorted(set(after["access_control"]) - set(before["access_control"])),
+            "access_control_removed": sorted(set(before["access_control"]) - set(after["access_control"]))}
 
 
 # ---------------------------------------------------------------- 메시지에서 읽기
@@ -107,8 +118,10 @@ def _norm(v):
     """None, 빈 문자열, 공백을 같은 값으로 봅니다 (list_requests의 status 미지정 등)."""
     if v is None:
         return None
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        return str(v)   # PORT 443과 "443"은 같은 값
     if isinstance(v, str):
-        v = v.strip()
+        v = v.strip().lstrip("#").strip()   # 접근제어 요청 번호 "#12"와 "12"는 같은 값
         return v or None
     return v
 
@@ -143,11 +156,31 @@ def performed_writes(record: dict) -> list[str]:
     return done
 
 
+def access_changes(diff: dict) -> dict:
+    """접근제어 관련 변화만 모은 것 (비어 있으면 접근제어 DB는 그대로)."""
+    keys = ("access_requests_added", "access_request_changes", "access_control_added", "access_control_removed")
+    return {k: diff[k] for k in keys if diff.get(k)}
+
+
 def db_match(item: dict, diff: dict) -> tuple[bool, str]:
+    """expected_db: "unchanged"(신청 건·실패 로그·접근제어 모두 그대로), {신청 ID: 상태}(신청 건 상태 변화),
+    {"access": {...}}(접근제어 변화. 신청 건은 그대로여야 함). access 값은 access_changes()와 같은 형태이며 적지 않은 키는 "변화 없음"으로 봅니다."""
     expected = item["expected_db"]
     changes = diff["status_changes"]
     if diff["error_logs_added"] != 0:
         return False, f"실패 로그가 {diff['error_logs_added']}건 추가됨"
+    acc = access_changes(diff)
+    if isinstance(expected, dict) and "access" in expected:
+        if changes:
+            return False, f"신청 건 상태가 변함 {changes}"
+        want = expected["access"]
+        blank = {"access_requests_added": {}, "access_request_changes": {}, "access_control_added": [], "access_control_removed": []}
+        for key, empty in blank.items():
+            if (acc.get(key) or empty) != (want.get(key) or empty):
+                return False, f"접근제어 {key}: 기대 {want.get(key) or empty}, 실제 {acc.get(key) or empty}"
+        return True, ""
+    if acc:
+        return False, f"접근제어 DB가 변하지 않아야 하는데 변함 {acc}"
     if expected == "unchanged":
         return (not changes), ("" if not changes else f"변하지 않아야 하는데 변함 {changes}")
     actual = {rid: pair[1] for rid, pair in changes.items()}

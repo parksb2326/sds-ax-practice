@@ -531,3 +531,122 @@ def request_access_control(caller: Caller, ip=None, port=None, reason=None) -> d
         "message": f"{ip}:{port} 대상의 접근제어 등록을 요청했습니다 (요청 #{new_id}, 상태 대기). "
                    "시스템 운영자가 승인하면 접근제어 목록에 등록됩니다.",
     }
+
+
+# ---------------------------------------------------------------- 접근제어 요청 목록과 승인/거절 (R3 전용)
+# 챗봇은 요청의 승인/거절로 목록에 항목을 등록하는 것까지만 합니다. 등록된 항목의 수정·삭제·회수는 범위 밖입니다 (N19, T6.4 확정).
+# 사람 확인(HITL)은 에이전트 쪽이 호출 전에 받고(T6.5), 승인되어도 여기서 권한과 상태, 입력을 다시 검사합니다.
+
+ACCESS_DECISIONS = ("승인", "거절")
+_ACCESS_REQLIST_FORBIDDEN = "접근제어 요청 목록은 시스템 운영자만 볼 수 있습니다."
+_ACCESS_DECIDE_FORBIDDEN = ("접근제어 요청의 승인/거절은 시스템 운영자만 할 수 있습니다. "
+                            "방화벽 운영자는 요청을 올리고 처리 결과를 확인할 수 있습니다.")
+
+
+def _parse_access_request_id(value) -> int | None:
+    """'#12', '12', 12 같은 입력을 요청 번호(양의 정수)로 바꿉니다. 올바르지 않으면 None."""
+    if isinstance(value, bool):
+        return None
+    text = str(value).strip().lstrip("#").strip() if value is not None else ""
+    return int(text) if text.isascii() and text.isdigit() and 0 < int(text) < 10**9 else None
+
+
+def list_access_requests(caller: Caller, status: str | None = None, request_id=None) -> dict:
+    """접근제어 요청 목록을 요청 번호 순으로 돌려줍니다 (R3 전용). 상태 지정은 선택이고 없으면 모든 상태입니다.
+    request_id를 주면 그 요청 한 건만 돌려줍니다 (승인/거절 전에 상태를 확인할 때 씁니다)."""
+    if caller.role != "R3":
+        return _fail("forbidden", _ACCESS_REQLIST_FORBIDDEN)
+    status = (status or "").strip() or None
+    if status is not None and status not in ACCESS_STATUSES:
+        return _fail("invalid_input", "상태는 " + ", ".join(ACCESS_STATUSES) + " 중 하나여야 합니다. 상태를 지정하지 않으면 모두 보여 드립니다.")
+    conditions, params = [], []
+    if status:
+        conditions.append("status = ?")
+        params.append(status)
+    if request_id not in (None, ""):
+        rid = _parse_access_request_id(request_id)
+        if rid is None:
+            return _fail("invalid_input", "요청 번호는 '12' 또는 '#12'처럼 숫자로 입력해 주세요.")
+        conditions.append("request_id = ?")
+        params.append(rid)
+    where = ("WHERE " + " AND ".join(conditions)) if conditions else ""
+    with closing(connect()) as conn:
+        total = conn.execute(f"SELECT COUNT(*) FROM access_requests {where}", params).fetchone()[0]
+        rows = conn.execute(
+            "SELECT request_id, requester_id, ip, port, reason, status, requested_at, decided_by, decided_at,"
+            f" reject_reason FROM access_requests {where} ORDER BY request_id LIMIT ?", [*params, LIST_LIMIT]
+        ).fetchall()
+    requests = []
+    for r in rows:
+        item = {"request_id": r["request_id"], "requester_id": r["requester_id"], "ip": r["ip"], "port": r["port"],
+                "reason": r["reason"], "status": r["status"], "requested_at": r["requested_at"]}
+        if r["decided_at"]:
+            item.update(decided_by=r["decided_by"], decided_at=r["decided_at"])
+        if r["status"] == "거절":
+            item["reject_reason"] = r["reject_reason"]
+        requests.append(item)
+    result = {"ok": True, "status_filter": status, "total": total, "returned": len(rows),
+              "has_more": total > len(rows), "requests": requests}
+    if result["has_more"]:
+        result["notice"] = f"전체 {total}건 중 요청 번호 순으로 앞의 {len(rows)}건만 보여 드립니다. 상태를 지정하면 범위를 좁힐 수 있습니다."
+    return result
+
+
+def decide_access_request(caller: Caller, request_id=None, decision=None, reject_reason=None) -> dict:
+    """접근제어 요청을 승인 또는 거절합니다 (R3 전용, 상태가 '대기'일 때만).
+
+    검사 순서: 역할(R3만) → 요청 번호 → 처리(승인/거절) → 거절 사유(N18) → 요청 존재 → 상태 '대기' → (승인이면) 이미 등록된 대상.
+    승인하면 접근제어 목록에 등록하고, 승인·거절 모두 처리자와 처리 시각을 기록합니다. 한 트랜잭션으로 처리합니다."""
+    if caller.role != "R3":
+        return _fail("forbidden", _ACCESS_DECIDE_FORBIDDEN)
+    rid = _parse_access_request_id(request_id)
+    if rid is None:
+        return _fail("invalid_input", "요청 번호를 알려 주세요. '12' 또는 '#12'처럼 숫자로 입력해 주세요.")
+    decision = (decision or "").strip() if isinstance(decision, str) else ""
+    if decision not in ACCESS_DECISIONS:
+        return _fail("invalid_input", "처리는 '승인' 또는 '거절' 중 하나여야 합니다.")
+    reject_reason = reject_reason.strip() if isinstance(reject_reason, str) else ""
+    if decision == "거절":
+        if not reject_reason:
+            return _fail("missing_input", "거절 사유를 알려 주세요. 요청한 방화벽 운영자가 거절 이유를 알 수 있도록 사유가 꼭 필요합니다.")
+        if len(reject_reason) > ACCESS_REASON_MAX:
+            return _fail("invalid_input", f"거절 사유는 {ACCESS_REASON_MAX}자 이내로 적어 주세요.")
+
+    decided_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    with closing(connect()) as conn:
+        conn.execute("BEGIN IMMEDIATE")   # 확인과 변경 사이에 다른 처리가 끼어들지 않도록 쓰기 잠금을 먼저 잡음
+        try:
+            row = conn.execute("SELECT request_id, ip, port, reason, status FROM access_requests WHERE request_id = ?",
+                               (rid,)).fetchone()
+            if row is None:
+                conn.rollback()
+                return _fail("not_found", f"#{rid} 요청을 찾을 수 없습니다. 요청 번호를 다시 확인해 주세요.")
+            if row["status"] != "대기":
+                conn.rollback()
+                return _fail("invalid_state", f"#{rid} 요청은 이미 '{row['status']}' 처리된 요청이라 다시 처리할 수 없습니다. "
+                                              "'대기' 상태의 요청만 승인하거나 거절할 수 있습니다.")
+            ip, port = row["ip"], row["port"]
+            if decision == "승인":
+                if conn.execute("SELECT 1 FROM access_control WHERE ip = ? AND port = ?", (ip, port)).fetchone():
+                    conn.rollback()
+                    return _fail("already_registered", f"{ip}:{port} 대상은 이미 접근제어에 등록되어 있어 승인할 수 없습니다.")
+                conn.execute("INSERT INTO access_control (ip, port, reason, request_id) VALUES (?, ?, ?, ?)",
+                             (ip, port, f"{row['reason']} (요청 #{rid}로 등록)", rid))
+            changed = conn.execute(
+                "UPDATE access_requests SET status = ?, decided_by = ?, decided_at = ?, reject_reason = ?"
+                " WHERE request_id = ? AND status = '대기'",
+                (decision, caller.account_id, decided_at, reject_reason if decision == "거절" else None, rid),
+            ).rowcount
+            if changed != 1:   # 잠금을 잡고 있어 일어나지 않지만, 영향 행 수를 확인해 조용히 넘어가지 않게 함
+                conn.rollback()
+                return _fail("invalid_state", f"#{rid} 요청은 처리할 수 없는 상태입니다.")
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+    if decision == "승인":
+        message = f"#{rid} 요청을 승인했습니다. {ip}:{port} 대상이 접근제어 목록에 등록되었습니다."
+    else:
+        message = f"#{rid} 요청을 거절했습니다. 거절 사유는 요청한 방화벽 운영자가 확인할 수 있습니다."
+    return {"ok": True, "request_id": rid, "ip": ip, "port": port, "status": decision, "decided_at": decided_at,
+            "message": message}
