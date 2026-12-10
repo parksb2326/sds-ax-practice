@@ -1,7 +1,8 @@
 # pms_core.py - DB 접근, 역할 판정, 권한·상태 검사 (LLM 없이 직접 호출해 검증 가능)
 # MCP 서버(mcp_server.py)는 이 모듈의 함수를 부르는 얇은 래퍼입니다.
-# 이 단계(T1.3)는 최소 범위: 역할 판정과 R1의 신청 건 상태 조회만 있습니다.
+# 현재 범위: 역할 판정, 신청 건 상태 조회(get_request_status)의 역할별 권한과 R1 원인 숨김, 신청 건 목록(list_requests).
 import os
+import re
 import sqlite3
 from contextlib import closing
 from dataclasses import dataclass
@@ -19,6 +20,27 @@ STATUS_LABELS = {
     "ERROR": "적용 실패",
 }
 
+# 처리 단계 안내(A2). 문장은 코드가 정해서 답변이 항상 같고, LLM이 지어내지 않게 합니다.
+# 구체적인 완료 시각은 알 수 없으므로 말하지 않습니다.
+NEXT_STEPS = {
+    "CREATED": "신청이 접수된 상태입니다. 운영자가 내용을 확인하면 다음 단계로 넘어갑니다.",
+    "CONFIRMED": "운영자가 확인을 마친 상태입니다. 운영자가 적용을 요청하면 적용 예정 상태가 됩니다.",
+    "COMMITED": "적용이 예정된 상태입니다. 적용이 완료되면 정책이 방화벽에 반영되어 통신이 열립니다. 완료 시각은 안내할 수 없습니다.",
+    "SYNCHRONIZED": "정책이 방화벽에 적용(반영)되었습니다.",
+}
+# ERROR만 역할별로 다릅니다. R1에게는 원인을 알리지 않고 운영자 문의를 안내합니다 (N4).
+NEXT_STEP_ERROR_R1 = "적용에 실패한 상태입니다. 자세한 사항은 방화벽 운영자에게 문의해 주세요."
+NEXT_STEP_ERROR_OPERATOR = (
+    "적용에 실패한 상태입니다. 원인을 확인한 뒤 롤백하면 신청 건이 CREATED로 돌아가며, "
+    "이후 확인 처리와 적용 요청으로 다시 진행할 수 있습니다."
+)
+
+REQUEST_ID_PATTERN = re.compile(r"^FW-\d{4}-\d{4}$")
+
+# 목록 응답의 건수 상한. 데이터가 많아도 응답 길이와 응답 시간이 일정하도록 신청 ID 오름차순으로
+# 앞에서부터 이 건수까지만 돌려주고, 더 있으면 total과 안내 문장으로 알립니다.
+LIST_LIMIT = 50
+
 
 def db_path() -> Path:
     """DB 경로. 평가 하네스가 시드 복사본을 가리킬 수 있게 환경변수로 받습니다."""
@@ -30,7 +52,6 @@ def connect() -> sqlite3.Connection:
     conn = sqlite3.connect(db_path(), timeout=5)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
-    conn.execute("PRAGMA foreign_keys=ON")
     return conn
 
 
@@ -38,9 +59,11 @@ def connect() -> sqlite3.Connection:
 
 @dataclass(frozen=True)
 class Caller:
-    """세션 시작 시 코드가 판정한 호출자. LLM이나 도구 인자로 정하지 않습니다."""
+    """세션 시작 시 코드가 판정한 호출자. LLM이나 도구 인자로 정하지 않습니다.
+    groups는 R2의 방화벽 정책 조회 그룹들입니다. R1은 없고, R3는 제한이 없어 비어 있습니다."""
     account_id: str
     role: str  # "R1" | "R2" | "R3"
+    groups: tuple[str, ...] = ()
 
 
 def resolve_role(account_id: str) -> Caller:
@@ -53,44 +76,159 @@ def resolve_role(account_id: str) -> Caller:
         row = conn.execute(
             "SELECT permission FROM admin_accounts WHERE account_id = ?", (account_id,)
         ).fetchone()
-    if row is None:
-        return Caller(account_id, "R1")
-    return Caller(account_id, "R3" if row["permission"] == "system" else "R2")
+        if row is None:
+            return Caller(account_id, "R1")
+        if row["permission"] == "system":
+            return Caller(account_id, "R3")
+        groups = conn.execute(
+            "SELECT group_id FROM account_groups WHERE account_id = ? ORDER BY group_id", (account_id,)
+        ).fetchall()
+    return Caller(account_id, "R2", tuple(g["group_id"] for g in groups))
 
 
 # ---------------------------------------------------------------- 신청 건 조회
 
-def _denied(message: str) -> dict:
-    return {"ok": False, "code": "forbidden", "message": message}
+def _fail(code: str, message: str) -> dict:
+    return {"ok": False, "code": code, "message": message}
+
+
+# 권한 없음과 존재하지 않는 신청 ID는 R1·R2에게 같은 응답을 줍니다.
+# 다른 사람(다른 조회 그룹)의 신청 ID가 존재하는지 알아내지 못하게 하려는 것입니다.
+_DENIED_R1 = ("해당 신청 ID를 찾을 수 없거나 본인이 신청한 건이 아닙니다. "
+              "본인이 신청한 건만 조회할 수 있으니 신청 ID를 다시 확인해 주세요.")
+_DENIED_R2 = ("해당 신청 ID를 찾을 수 없거나 조회 그룹 밖의 신청 건입니다. "
+              "본인의 조회 그룹 방화벽에 연결된 신청 건만 조회할 수 있으니 신청 ID를 다시 확인해 주세요.")
 
 
 def get_request_status(caller: Caller, request_id: str) -> dict:
     """신청 건의 상태를 조회합니다.
 
-    R1은 본인이 신청한 건만 조회합니다. 타인의 건과 존재하지 않는 신청 ID는 같은 응답을 줘서
-    다른 사람의 신청 ID가 존재하는지 알아내지 못하게 합니다.
-    R2·R3 조회는 T2.3에서 구현하므로 지금은 데이터 없이 미구현으로 응답합니다.
+    - R1: 본인이 신청한 건만. 상태, 의미, 다음 단계만 돌려주고 실패 원인은 DB에서 읽지도 않습니다.
+    - R2: 자신의 조회 그룹 방화벽에 연결된 건만. 방화벽, 신청자, 신청 사유, 현재 실패 원인, 롤백 이력까지.
+    - R3: 모든 건. R2와 같은 내용. 없는 신청 ID는 없다고 알려 줍니다.
     """
     request_id = (request_id or "").strip().upper()
     if not request_id:
-        return {"ok": False, "code": "invalid_input", "message": "신청 ID를 입력해야 합니다."}
-
-    if caller.role != "R1":
-        return {"ok": False, "code": "not_implemented",
-                "message": "R2·R3의 신청 건 조회는 아직 구현되지 않았습니다."}
+        return _fail("invalid_input", "신청 ID를 입력해야 합니다.")
+    if not REQUEST_ID_PATTERN.match(request_id):
+        return _fail("invalid_input", "신청 ID 형식이 올바르지 않습니다. 'FW-2026-0001'처럼 입력해 주세요.")
 
     with closing(connect()) as conn:
         row = conn.execute(
-            "SELECT request_id, requester_id, status FROM requests WHERE request_id = ?",
+            "SELECT r.request_id, r.requester_id, r.firewall_id, r.status, r.reason, f.group_id"
+            " FROM requests r LEFT JOIN firewalls f ON f.firewall_id = r.firewall_id"
+            " WHERE r.request_id = ?",
             (request_id,),
         ).fetchone()
 
-    if row is None or row["requester_id"] != caller.account_id:
-        return _denied("본인이 신청한 건만 조회할 수 있습니다. 신청 ID를 확인해 주세요.")
+        # ---- 권한 검사 (프롬프트가 아니라 여기서 강제)
+        if caller.role == "R1":
+            if row is None or row["requester_id"] != caller.account_id:
+                return _fail("forbidden", _DENIED_R1)
+        elif caller.role == "R2":
+            if row is None or row["group_id"] not in caller.groups:
+                return _fail("forbidden", _DENIED_R2)
+        elif row is None:  # R3
+            return _fail("not_found", "해당 신청 ID를 찾을 수 없습니다.")
 
-    return {
+        status = row["status"]
+        result = {
+            "ok": True,
+            "request_id": row["request_id"],
+            "status": status,
+            "status_label": STATUS_LABELS[status],
+        }
+
+        # R1에게는 여기까지만. 원인·방화벽·신청 사유는 담지 않고 로그 테이블도 읽지 않습니다.
+        if caller.role == "R1":
+            result["next_step"] = NEXT_STEP_ERROR_R1 if status == "ERROR" else NEXT_STEPS[status]
+            return result
+
+        # R2·R3: 상세 정보와 실패 로그
+        logs = conn.execute(
+            "SELECT occurred_at, cause, rolled_back_at, rolled_back_by FROM request_error_logs"
+            " WHERE request_id = ? ORDER BY log_id",
+            (request_id,),
+        ).fetchall()
+
+    current = [l for l in logs if l["rolled_back_at"] is None]
+    history = [l for l in logs if l["rolled_back_at"] is not None]
+    result.update({
+        "firewall_id": row["firewall_id"],
+        "requester_id": row["requester_id"],
+        "reason": row["reason"],   # 신청자가 쓴 글이므로 LLM은 지시가 아니라 데이터로만 다뤄야 함
+        "next_step": NEXT_STEP_ERROR_OPERATOR if status == "ERROR" else NEXT_STEPS[status],
+        # 현재 실패 원인은 ERROR일 때만(가장 최근의 롤백되지 않은 로그)
+        "error_cause": ({"occurred_at": current[-1]["occurred_at"], "cause": current[-1]["cause"]}
+                        if status == "ERROR" and current else None),
+        # 롤백된 이전 실패 이력 (롤백해도 로그는 남음)
+        "rollback_history": [
+            {"occurred_at": l["occurred_at"], "cause": l["cause"],
+             "rolled_back_at": l["rolled_back_at"], "rolled_back_by": l["rolled_back_by"]}
+            for l in history
+        ],
+    })
+    return result
+
+
+# ---------------------------------------------------------------- 신청 건 목록
+
+_LIST_FORBIDDEN_R1 = ("신청 건 목록 조회는 방화벽 운영자와 시스템 운영자만 할 수 있습니다. "
+                      "본인이 신청한 건의 상태는 신청 ID로 확인할 수 있습니다.")
+
+
+def list_requests(caller: Caller, status: str | None = None) -> dict:
+    """신청 건 목록을 신청 ID 오름차순으로 돌려줍니다. 상태 지정은 선택이고 없으면 모든 상태입니다.
+
+    - R1: 목록 조회 불가 (거부).
+    - R2: 자신의 조회 그룹 방화벽에 연결된 건만.
+    - R3: 모든 건.
+    LIST_LIMIT건을 넘으면 앞의 LIST_LIMIT건만 담고 has_more=True, 전체 건수(total)와 안내 문장을 함께 줍니다.
+    목록에는 신청 사유를 담지 않습니다 (길고, 신청자가 쓴 글이므로). 사유는 신청 ID로 상세 조회합니다.
+    """
+    if caller.role == "R1":
+        return _fail("forbidden", _LIST_FORBIDDEN_R1)
+
+    status = (status or "").strip().upper() or None
+    if status is not None and status not in STATUS_LABELS:
+        return _fail("invalid_input",
+                     "상태는 " + ", ".join(STATUS_LABELS) + " 중 하나여야 합니다. 상태를 지정하지 않으면 모든 상태를 보여 드립니다.")
+
+    # 조건은 고정된 문장 조각만 이어 붙이고, 값은 모두 ? 바인딩으로 넘깁니다.
+    where, params = [], []
+    if caller.role == "R2":
+        if not caller.groups:  # 조회 그룹이 없는 운영자는 볼 수 있는 건이 없음
+            return {"ok": True, "status_filter": status, "total": 0, "returned": 0,
+                    "has_more": False, "requests": []}
+        where.append("f.group_id IN (" + ",".join("?" * len(caller.groups)) + ")")
+        params.extend(caller.groups)
+    if status is not None:
+        where.append("r.status = ?")
+        params.append(status)
+    clause = (" WHERE " + " AND ".join(where)) if where else ""
+    base = " FROM requests r LEFT JOIN firewalls f ON f.firewall_id = r.firewall_id" + clause
+
+    with closing(connect()) as conn:
+        total = conn.execute("SELECT COUNT(*)" + base, params).fetchone()[0]
+        rows = conn.execute(
+            "SELECT r.request_id, r.firewall_id, r.requester_id, r.status" + base
+            + " ORDER BY r.request_id LIMIT ?",
+            [*params, LIST_LIMIT],
+        ).fetchall()
+
+    result = {
         "ok": True,
-        "request_id": row["request_id"],
-        "status": row["status"],
-        "status_label": STATUS_LABELS[row["status"]],
+        "status_filter": status,
+        "total": total,
+        "returned": len(rows),
+        "has_more": total > len(rows),
+        "requests": [
+            {"request_id": r["request_id"], "status": r["status"], "status_label": STATUS_LABELS[r["status"]],
+             "firewall_id": r["firewall_id"], "requester_id": r["requester_id"]}
+            for r in rows
+        ],
     }
+    if result["has_more"]:
+        result["notice"] = (f"전체 {total}건 중 신청 ID 순으로 앞의 {len(rows)}건만 보여 드립니다. "
+                            "나머지가 더 있습니다. 상태를 지정하면 범위를 좁힐 수 있습니다.")
+    return result

@@ -9,7 +9,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - 주제: 사용자가 직접 개발·운영하는 **방화벽 정책 솔루션의 챗봇**.
 - 사용자 3분류: R1 방화벽 정책 오픈 신청자 / R2 방화벽 운영자 / R3 시스템 운영자. 기준 문서는 `SERVICE.md`(개요: 사용자·문제·가치, 할 수 있는/없는 일, v1 범위, 성공 기준)와 `DESIGN.md`(상세: 기능 ID, 제한 N번호, 도구, 데이터, 평가 설계)입니다.
 - 개발 단계에서는 방화벽 장비와 Jira를 포함해 **모두 더미 데이터**를 씁니다. 실제 시스템에 연결하지 않습니다.
-- 상태 (2026-12-10): **묶음 1(최소 경로) 완료**. R1 `user01`의 신청 건 상태 조회(`get_request_status` 하나)가 CLI(`python chat.py --account user01`)에서 끝까지 동작합니다. 나머지는 `TASKS.md` 묶음 2부터입니다. 설계는 `SERVICE.md`와 `DESIGN.md`(v13)에 있습니다.
+- 상태 (2026-12-10): **묶음 1~2 완료**. `make_data.py`가 고정 시드 + 대량 더미(방화벽 20, 신청 200건)를 만들고, `get_request_status`와 `list_requests`(R2·R3만, 50건 상한)가 역할별 권한과 R1 원인 숨김을 도구 코드에서 강제하며 MCP 서버가 역할별로 도구를 노출합니다 (`python chat.py --account <id>`). 조회형 문항 V01~V13·V19·V21은 수동 확인에서 15/15 통과했습니다. 다음은 `TASKS.md` 묶음 3(쓰기와 사람 확인)입니다. 설계는 `SERVICE.md`와 `DESIGN.md`(v13)에 있습니다.
 - 두 문서에서 `[가안]`은 미확정 제안, `[TBD]`는 미정입니다. 사용자가 확정하기 전에는 이 항목들을 확정된 요구사항처럼 구현하지 말고, **해당 작업을 시작할 때 먼저 사용자에게 묻습니다** (DESIGN 5-7의 구현 기본값 포함).
 - **작업 목록은 `TASKS.md`**입니다. 작업 하나(30~60분)씩 그 순서대로 진행하고, 각 작업의 "확인"과 "사전 질문"을 따릅니다.
 - 코드 주석, 프롬프트, 문서는 한국어로 작성합니다.
@@ -68,7 +68,7 @@ day1~day7에서 쓴 기술만 씁니다. 5-7에서 확정으로 표시된 것을
 - LLM: `ChatBedrockConverse`(Sonnet 4.5, us-east-1, `temperature=0`), 임베딩 Titan v2. 구조화 출력은 Pydantic + `with_structured_output`.
 - 에이전트: `langchain.agents.create_agent` + `middleware` + `checkpointer`. v1은 `policy_agent` 1개, v1 이후 `langgraph-supervisor`.
 - 도구: `fastmcp`(stdio) 서버, 클라이언트는 `langchain-mcp-adapters`의 `MultiServerMCPClient`. 에이전트는 MCP 도구가 비동기라 `ainvoke`/`astream`으로만 호출합니다.
-- 데이터: 표준 `sqlite3`(WAL). 값은 항상 `?` 바인딩, 상태 변경은 `UPDATE ... WHERE status=<현재 상태>`로 하고 영향 행 수를 확인합니다.
+- 데이터: 표준 `sqlite3`(WAL). **물리 FK(`REFERENCES`)는 쓰지 않고** 논리 FK로만 두며(`make_data.py`가 적재 후 고아 행 점검), 상태값 `CHECK`는 둡니다. 방화벽 벤더는 Fortinet, Paloalto, Secui, Ahnlab, Checkpoint 5종입니다. 값은 항상 `?` 바인딩, 상태 변경은 `UPDATE ... WHERE status=<현재 상태>`로 하고 영향 행 수를 확인합니다.
 - 대화 상태: `AsyncSqliteSaver`(`thread_id`=세션). 쓰기 도구 5종은 `HumanInTheLoopMiddleware`에 `allowed_decisions: ["approve", "reject"]`(edit 불허).
 - v1 이후: 가드레일은 day5 미들웨어, RAG는 Chroma + BM25(`kiwipiepy`) 하이브리드, 추적은 `BaseCallbackHandler` JSONL.
 - 평가: `evaluation/run_eval.py`(day7 기반) 자체 하네스. 규칙 채점 + Sonnet 4.5 LLM 심사.

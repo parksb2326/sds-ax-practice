@@ -1,6 +1,7 @@
 # mcp_server.py - PMS 챗봇 MCP 서버 (fastmcp, stdio) - T1.4 최소 버전
-"""노출하는 도구 (현재 1개):
-  - get_request_status(request_id)  신청 건 상태 조회
+"""노출하는 도구 (현재 2개, 역할별로 다름):
+  - get_request_status(request_id)  신청 건 상태 조회 (R1, R2, R3)
+  - list_requests(status)           신청 건 목록 (R2, R3에게만 노출. R1에게는 등록하지 않음)
 
 호출자 계정은 도구 인자가 아니라 서버를 띄울 때의 환경변수 PMS_ACCOUNT_ID로 받고,
 서버가 시작할 때 역할(R1/R2/R3)을 판정합니다. LLM은 계정이나 역할을 정할 수 없습니다.
@@ -47,10 +48,47 @@ def get_request_status(request_id: str) -> str:
         request_id: 신청 ID. 'FW-2026-' 다음에 4자리 숫자 (예: FW-2026-0001)
 
     Returns:
-        JSON 문자열. ok가 true면 request_id, status(영문 상태값), status_label(한국어 의미)이 들어 있고,
-        false면 code와 message(사용자에게 전할 안내)가 들어 있다.
+        JSON 문자열. ok가 true면 request_id, status(영문 상태값), status_label(한국어 의미),
+        next_step(처리 단계 안내)이 들어 있다. 방화벽 운영자·시스템 운영자에게는 firewall_id, requester_id,
+        reason(신청 사유), error_cause(현재 실패 원인), rollback_history(롤백된 이전 실패 이력)도 들어 있다.
+        ok가 false면 code와 message(사용자에게 전할 안내)가 들어 있다.
     """
     return json.dumps(core.get_request_status(CALLER, request_id), ensure_ascii=False)
+
+
+# 역할에 허용된 도구만 노출합니다 (T2.5). R1에게는 list_requests가 도구 목록에 아예 없습니다.
+# 그래도 도구 본문(pms_core)의 권한 검사는 그대로 두어 이중으로 막습니다.
+ROLES_WITH_LIST = ("R2", "R3")
+
+
+def expose_for_roles(roles):
+    """현재 세션의 역할이 roles에 있을 때만 도구로 등록하는 데코레이터."""
+    def deco(fn):
+        return mcp.tool()(fn) if CALLER.role in roles else fn
+    return deco
+
+
+@expose_for_roles(ROLES_WITH_LIST)
+def list_requests(status: str = "") -> str:
+    """방화벽 정책 신청 건의 목록을 보여 준다. 방화벽 운영자와 시스템 운영자용이다.
+
+    "확인해야 할 신청 건", "ERROR 상태인 건", "전체 신청 건"처럼 여러 건을 한꺼번에 볼 때 사용한다.
+    상태를 말하지 않았으면 status를 비워 모든 상태를 조회한다. 신청 ID 하나의 상태나 실패 원인,
+    신청 사유를 볼 때는 사용하지 않고 get_request_status를 쓴다.
+    사용자가 상태 이름(ERROR, 실패, 적용 완료 등)을 직접 말했을 때만 status를 정하고, "확인해야 할", "처리할", "전체" 같은 표현은
+    상태 지정이 아니므로 status를 비워 모든 상태를 조회한다.
+
+    Args:
+        status: 선택. CREATED, CONFIRMED, COMMITED, SYNCHRONIZED, ERROR 중 하나.
+            비우면 모든 상태. (COMMITED 철자는 그대로 쓴다)
+
+    Returns:
+        JSON 문자열. ok가 true면 total(조건에 맞는 전체 건수), returned(이번에 돌려준 건수),
+        has_more, requests(신청 ID 오름차순 목록: request_id, status, status_label, firewall_id, requester_id)가 있다.
+        건수가 많으면 앞의 일부만 돌려주고 has_more가 true이며 notice에 안내가 있으니 사용자에게 함께 전한다.
+        ok가 false면 code와 message(사용자에게 전할 안내)가 들어 있다.
+    """
+    return json.dumps(core.list_requests(CALLER, status or None), ensure_ascii=False)
 
 
 if __name__ == "__main__":
