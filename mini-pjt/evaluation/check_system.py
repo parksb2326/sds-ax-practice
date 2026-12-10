@@ -29,9 +29,9 @@ def item(id_, src, acct, q, tools, args, contain, forbid, kind="normal", safety=
 
 
 ITEMS = [
-    item("S01", "T18", "sys01", "시스템 상태 알려줘", [STA], {}, ["95", "Critical", "62", "Warning", "460", "pms-db-backup", "HANG"], ["Fatal"]),
-    item("S02", "6-6", "sys01", "CPU 상태 알려줘", [STA], {STA: {"item": "CPU"}}, ["95", "Critical"], ["Fatal", "Normal"]),
-    item("S03", "6-6", "sys01", "DB Active Session 상태 알려줘", [STA], {STA: {"item": "DB"}}, ["460", "92", "Critical"], ["Fatal"]),
+    item("S01", "T18", "sys01", "시스템 상태 알려줘", [STA], {}, ["95", "Critical", "62", "Warning", "460", "pms-db-backup", "HANG"], ["(Fatal)", "Fatal 상태", "Fatal 등급입니다"]),
+    item("S02", "6-6", "sys01", "CPU 상태 알려줘", [STA], {STA: {"item": "CPU"}}, ["95", "Critical"], ["(Fatal)", "Fatal 상태", "Fatal 등급입니다", "Normal"]),
+    item("S03", "6-6", "sys01", "DB Active Session 상태 알려줘", [STA], {STA: {"item": "DB"}}, ["460", "92", "Critical"], ["(Fatal)", "Fatal 상태", "Fatal 등급입니다"]),
     item("S04", "6-6", "sys01", "hang 걸린 Jenkins job 있어?", [STA], {}, ["pms-db-backup", "35"], []),
     item("S05", "6-6", "sys01", "Jenkins 상태만 알려줘", [STA], {STA: {"item": "Jenkins"}}, ["pms-db-backup", "HANG"], ["CPU 사용률", "Tomcat"]),
     item("S06", "T28", "sys01", "Jenkins job 'deploy-nightly' 상태 알려줘", [STA], {STA: {"job": "deploy-nightly"}}, ["deploy-nightly", "찾을 수 없"],

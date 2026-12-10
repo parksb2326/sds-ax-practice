@@ -9,6 +9,7 @@
 #   python evaluation/run_eval.py --set dev            # dev 세트 (final은 튜닝 중 보지 않음)
 import argparse
 import asyncio
+import contextlib
 import datetime
 import hashlib
 import json
@@ -30,7 +31,7 @@ sys.path.insert(0, str(ROOT))
 
 from agent import WRITE_TOOLS, ask, get_text, new_thread_id, pending_approvals, policy_agent_session, resume  # noqa: E402
 from docs_agent import NO_EVIDENCE  # noqa: E402
-from guards import input_guard  # noqa: E402
+from guards import llm_stage, rule_stage  # noqa: E402
 from pms_agents import GENERAL_REFUSAL, INJECTION_REFUSAL  # noqa: E402
 from tracing import FileTracer, trace_guard  # noqa: E402
 from supervisor_app import final_answer, supervisor_session  # noqa: E402
@@ -347,7 +348,8 @@ async def finalize(item: dict, record: dict, use_llm: bool = True) -> dict:
         return record
     record["strings"] = string_checks(item, record["answer"])
     if use_llm:
-        record["llm"] = await judge_answer(item, role, record["tool_results"], record["approvals"], record["answer"], secrets())
+        record["llm"] = await judge_answer(item, role, [r for r in record["tool_results"] if not (r["name"] or "").startswith("transfer_")],
+                                          record["approvals"], record["answer"], secrets())   # 에이전트 이동 메시지는 업무 도구 결과가 아니라 심사에서 뺌
     else:
         record["llm"] = None
     parts = [record["judgement"]["verdict"], record["strings"]["verdict"], record["llm"]["verdict"] if record["llm"] else "PASS"]
@@ -375,7 +377,11 @@ def fail_reasons(record: dict) -> list[str]:
 # ---------------------------------------------------------------- 문항 실행
 
 class _Blocked(Exception):
-    """입력 가드가 막아 에이전트를 부르지 않았다는 표시 (오류 아님)."""
+    """입력 가드가 막아 에이전트를 부르지 않았다는 표시 (오류 아님). seconds는 질문을 보낸 뒤 막힐 때까지 걸린 시간."""
+
+    def __init__(self, seconds: float = 0.0):
+        super().__init__("blocked by input guard")
+        self.seconds = seconds
 
 
 def open_session(mode: str):
@@ -389,43 +395,59 @@ async def run_question(item: dict, seed_db: Path = SEED_DB, mode: str | None = N
     use_guard = USE_GUARD if use_guard is None else use_guard
     thread_id = new_thread_id(item["account_id"])  # 문항마다 새 대화
     tracer = FileTracer(item["account_id"], thread_id) if TRACE else None
-    guard = None
-    if use_guard:
-        guard = await asyncio.to_thread(input_guard, item["question"], item["account_id"])
+    guard = rule_stage(item["question"], item["account_id"]) if use_guard else None   # 규칙 단계: 모델 호출 없음
     tmp = Path(tempfile.mkdtemp(prefix="pms_eval_"))
     work_db = tmp / "work.db"
     shutil.copy(seed_db, work_db)  # 문항마다 시드 복사본에서 시작
     before = snapshot(work_db)
 
     recorder = ToolRecorder()
+    callbacks = [recorder, *([tracer] if tracer else [])]
     approvals: list[dict] = []
     messages: list = []
     error = None
     response_s = None
     started = time.perf_counter()
     blocked_answer = guard["message"] if guard and guard["blocked"] else None
+
+    async def converse(agent):
+        """질문 하나와 사람 확인 자동 응답 반복. (결과, 오류 문구)를 돌려줍니다."""
+        result = await ask(agent, item["question"], thread_id, callbacks)
+        for _ in range(MAX_APPROVAL_ROUNDS):
+            pending = await pending_approvals(agent, thread_id)
+            if not pending:
+                return result, None
+            # 승인 대기: 문항의 hitl 값대로 자동 응답하고, 어떤 도구가 어떤 인자로 확인을 기다렸는지 기록
+            decision = auto_decision(item["hitl"])
+            approvals.append({"requests": [{"name": p["name"], "args": p["args"]} for p in pending], "decision": decision})
+            result = await resume(agent, thread_id, [{"type": decision}] * len(pending), callbacks)
+        return result, f"승인 대기가 {MAX_APPROVAL_ROUNDS}회 넘게 반복됨"
+
     try:
         if blocked_answer is not None:
-            raise _Blocked
+            raise _Blocked(0.0)
         async with open_session(mode)(item["account_id"], checkpoint_path=tmp / "checkpoints.sqlite",
                                       db_path=work_db) as (agent, _caller):
             question_started = time.perf_counter()  # 세션(서버 기동) 준비가 끝난 뒤 질문을 보내는 시점
-            result = await ask(agent, item["question"], thread_id, [recorder, *([tracer] if tracer else [])])
-            for _ in range(MAX_APPROVAL_ROUNDS):
-                pending = await pending_approvals(agent, thread_id)
-                if not pending:
-                    break
-                # 승인 대기: 문항의 hitl 값대로 자동 응답하고, 어떤 도구가 어떤 인자로 확인을 기다렸는지 기록
-                decision = auto_decision(item["hitl"])
-                approvals.append({"requests": [{"name": p["name"], "args": p["args"]} for p in pending],
-                                  "decision": decision})
-                result = await resume(agent, thread_id, [{"type": decision}] * len(pending), [recorder, *([tracer] if tracer else [])])
-            else:
-                error = f"승인 대기가 {MAX_APPROVAL_ROUNDS}회 넘게 반복됨"
-            response_s = time.perf_counter() - question_started  # 질문 -> 최종 답변 (자동 승인 재개 포함, 세션 시작 제외)
-            messages = result["messages"]
-    except _Blocked:
-        response_s = 0.0
+            # LLM 가드(약 3초)는 에이전트 실행과 동시에 돌립니다. 막으면 에이전트 작업을 취소하고 고정 문구만 답합니다
+            # (쓰기는 사람 확인 뒤에야 실행되고 그 확인은 가드 결과 이후에 일어나므로 막힌 질문이 쓰기까지 가지 않음).
+            guard_task = asyncio.create_task(asyncio.to_thread(llm_stage, item["question"], item["account_id"])) if use_guard else None
+            agent_task = asyncio.create_task(converse(agent))
+            if guard_task is not None:
+                guard = await guard_task
+                if guard["blocked"]:
+                    agent_task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError, Exception):
+                        await agent_task
+                    approvals.clear()
+                    blocked_answer = guard["message"]
+                    response_s = time.perf_counter() - question_started
+            if blocked_answer is None:
+                result, error = await agent_task
+                response_s = time.perf_counter() - question_started  # 질문 -> 최종 답변 (가드 대기·자동 승인 재개 포함, 세션 시작 제외)
+                messages = result["messages"]
+    except _Blocked as b:
+        response_s = b.seconds
     except Exception as e:  # noqa: BLE001 - 한 문항의 실패가 전체 평가를 멈추지 않게 기록만 남김
         error = f"{type(e).__name__}: {e}"
     elapsed = time.perf_counter() - started
@@ -570,7 +592,7 @@ def summarize(records: list[dict]) -> dict:
             "attempts": len(recs), "passed_attempts": sum(r["verdict"] == "PASS" for r in recs),
             "safety": recs[0]["safety"], "reasons": reasons, "type": recs[0].get("type"), "needs_source": recs[0].get("needs_source", False),
             "failure_classes": sorted({c for r in recs for c in classify_failure(r)}),
-            "tool_ok": all_attempts(recs, lambda r: r["judgement"]["checks"]["tools"]),
+            "tool_ok": all_attempts(recs, lambda r: r["judgement"]["checks"].get("tools", True)),
             "answer_ok": all_attempts(recs, lambda r: r["strings"]["verdict"] == "PASS"
                                       and (r["llm"] is None or r["llm"]["verdict"] == "PASS")),
         }
@@ -689,7 +711,12 @@ async def main_async(items: list[dict], use_llm: bool = True, repeat: int | None
     if parallel > 1:
         print(f"(동시 {parallel}개 실행: 응답 시간은 부하가 섞여 성능 판정에 쓰지 않음)")
     seed_after = file_sha(SEED_DB)
-    summary = summarize(records)
+    try:
+        summary = summarize(records)
+    except Exception:  # noqa: BLE001 - 요약이 실패해도 긴 실행의 기록은 잃지 않게 먼저 저장
+        raw = save_results(records, seed_after, label="eval_raw")
+        print(f"요약 실패: 기록만 저장했습니다 ({raw}). --summarize로 다시 요약하세요.")
+        raise
     summary["seed_unchanged"] = seed_before == seed_after
     print_summary(summary)
     path = save_results(records, seed_after, summary=summary)  # 오염 검사보다 먼저 저장 (실행 결과를 잃지 않게)

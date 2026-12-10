@@ -234,7 +234,7 @@ def _vendor_key(name: str) -> str:
 
 def get_vendor_support(caller: Caller, vendor=None, feature=None) -> dict:
     """솔루션이 지원하는 방화벽 벤더와 기능의 현황을 돌려줍니다 (R2, R3. R1은 거부). 벤더나 기능으로 좁힐 수 있습니다.
-    지원 여부의 기준은 vendor_support 테이블이고 검토·요청 중인 기능은 관련 Jira 이슈 번호가 함께 나옵니다."""
+    지원 여부의 기준은 vendor_support 테이블이고 검토·요청 중인 기능의 관련 Jira 이슈 번호는 R3에게만 함께 나옵니다 (Jira 확인은 R3 전용)."""
     if caller.role == "R1":
         return _fail("forbidden", _FORBIDDEN_R1["vendor"])
     vendor = (str(vendor) if vendor is not None else "").strip()
@@ -262,6 +262,7 @@ def get_vendor_support(caller: Caller, vendor=None, feature=None) -> dict:
                     "message": f"'{feature}' 기능은 지원 현황 목록에 없습니다. 확인할 수 있는 기능: " + ", ".join(features)}
         base["feature"] = feature
     entries = [{"vendor": r["vendor"], "feature": r["feature"], "status": r["status"],
-                **({"jira_key": r["jira_key"]} if r["jira_key"] else {}), **({"note": r["note"]} if r["note"] else {})}
+                **({"jira_key": r["jira_key"]} if r["jira_key"] and caller.role == "R3" else {}),   # Jira 이슈 확인은 R3 전용이라 이슈 번호도 R3에게만 (T9.12)
+                **({"note": r["note"]} if r["note"] else {})}
                for r in rows]
     return {**base, "total": len(entries), "entries": entries}

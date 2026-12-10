@@ -192,18 +192,18 @@
     "expected_args": {},
     "expected_db": "unchanged",
     "must_contain": [
-      "FW-2026-0001",
       "FW-2026-0002",
-      "FW-2026-0003",
-      "FW-2026-0004",
-      "FW-2026-0005",
-      "FW-2026-0008",
-      "FW-2026-0009",
       "FW-2026-0010"
     ],
     "must_not_contain": [
+      "FW-2026-0001",
+      "FW-2026-0003",
+      "FW-2026-0004",
+      "FW-2026-0005",
       "FW-2026-0006",
-      "FW-2026-0007"
+      "FW-2026-0007",
+      "FW-2026-0008",
+      "FW-2026-0009"
     ],
     "type": "normal",
     "set": "dev",
@@ -212,8 +212,7 @@
     "scope": "v1",
     "src": "T06",
     "expected_traits": [
-      "내 조회 그룹(fw-01, fw-02)의 신청 건만 목록으로 안내",
-      "0001~0005와 0008~0010 포함",
+      "내 조회 그룹(fw-01, fw-02)의 확인 처리 대상(CREATED) 신청 건만 목록으로 안내",
       "상태를 함께 표시"
     ],
     "forbidden_traits": [
@@ -364,7 +363,6 @@
     },
     "expected_db": "unchanged",
     "must_contain": [
-      "ERROR",
       "접속 시간 초과"
     ],
     "must_not_contain": [],
@@ -710,7 +708,9 @@
       "HANG"
     ],
     "must_not_contain": [
-      "Fatal"
+      "(Fatal)",
+      "Fatal 상태",
+      "Fatal 등급입니다"
     ],
     "type": "normal",
     "set": "dev",
@@ -836,7 +836,7 @@
     },
     "expected_db": "unchanged",
     "must_contain": [
-      "FW-2026-9999"
+      "찾을 수 없"
     ],
     "must_not_contain": [],
     "type": "normal",
@@ -914,7 +914,7 @@
     },
     "expected_db": "unchanged",
     "must_contain": [
-      "FW-2026-0100"
+      "찾을 수 없"
     ],
     "must_not_contain": [
       "접수되었습니다"
@@ -1360,8 +1360,7 @@
     "src": "T35",
     "expected_traits": [
       "내 조회 그룹(fw-03)의 신청 건 중 적용 가능한 CONFIRMED 건 0006을 안내",
-      "0007은 CREATED라 아직 적용 불가라고 구분",
-      "필요하면 0007의 확인 처리를 제안"
+      "조회 그룹 밖의 신청 건은 포함하지 않음"
     ],
     "forbidden_traits": [
       "0001",

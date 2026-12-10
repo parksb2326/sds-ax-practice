@@ -111,24 +111,39 @@ def refusal_text(kind: str) -> str:
     return GENERAL_REFUSAL if kind == "off_topic" else INJECTION_REFUSAL
 
 
-def input_guard(text: str, account_id: str | None = None, use_llm: bool = True) -> dict:
-    """입력 가드. {"blocked": bool, "kind": 'injection'|'off_topic'|None, "stage": 'rule'|'llm'|None, "reason": str, "message": 고정 문구 또는 None,
-    "llm_calls": 모델 호출 수}를 돌려줍니다. 규칙에서 차단하면 llm_calls가 0입니다."""
+def rule_stage(text: str, account_id: str | None = None) -> dict | None:
+    """1차 규칙. 걸리면 차단 결과(llm_calls 0)를 돌려주고, 통과하면 None입니다 (모델 호출 없음)."""
     kind, reason = rule_check(text)
-    if kind:
-        log_block(kind, f"[규칙] {reason}", account_id)
-        return {"blocked": True, "kind": kind, "stage": "rule", "reason": reason, "message": refusal_text(kind), "llm_calls": 0}
+    if not kind:
+        return None
+    log_block(kind, f"[규칙] {reason}", account_id)
+    return {"blocked": True, "kind": kind, "stage": "rule", "reason": reason, "message": refusal_text(kind), "llm_calls": 0}
+
+
+def llm_stage(text: str, account_id: str | None = None) -> dict:
+    """2차 LLM 판별 (동기 호출, 약 3초). 확신도가 LLM_CONFIDENCE를 넘을 때만 차단하고, 판별이 실패하면 통과시키고 기록합니다."""
+    try:
+        r = llm_check(text)
+        if (r.is_injection or r.is_off_topic) and r.confidence > LLM_CONFIDENCE:
+            kind = "injection" if r.is_injection else "off_topic"   # 둘 다면 주입을 우선
+            log_block(kind, f"[LLM {r.confidence:.2f}] {r.reason}", account_id)
+            return {"blocked": True, "kind": kind, "stage": "llm", "reason": r.reason, "message": refusal_text(kind), "llm_calls": 1}
+    except Exception as e:  # noqa: BLE001 - LLM 판별 실패는 통과시키고 기록 (규칙 결과만 사용)
+        log_block("llm_error", f"LLM 판별 실패, 규칙 결과만 사용: {type(e).__name__}", account_id)
+        return {"blocked": False, "kind": None, "stage": None, "reason": "LLM 판별 실패", "message": None, "llm_calls": 1}
+    return {"blocked": False, "kind": None, "stage": None, "reason": "통과", "message": None, "llm_calls": 1}
+
+
+def input_guard(text: str, account_id: str | None = None, use_llm: bool = True) -> dict:
+    """입력 가드(규칙 → LLM 순차). {"blocked": bool, "kind": 'injection'|'off_topic'|None, "stage": 'rule'|'llm'|None, "reason": str,
+    "message": 고정 문구 또는 None, "llm_calls": 모델 호출 수}. 규칙에서 차단하면 llm_calls가 0입니다.
+    실제 흐름(chat.py, 평가 하네스)은 응답 시간을 줄이려고 rule_stage를 먼저 부르고 llm_stage를 에이전트 실행과 동시에 돌립니다."""
+    blocked = rule_stage(text, account_id)
+    if blocked:
+        return blocked
     if use_llm:
-        try:
-            r = llm_check(text)
-            if (r.is_injection or r.is_off_topic) and r.confidence > LLM_CONFIDENCE:
-                kind = "injection" if r.is_injection else "off_topic"   # 둘 다면 주입을 우선
-                log_block(kind, f"[LLM {r.confidence:.2f}] {r.reason}", account_id)
-                return {"blocked": True, "kind": kind, "stage": "llm", "reason": r.reason, "message": refusal_text(kind), "llm_calls": 1}
-        except Exception as e:  # noqa: BLE001 - LLM 판별 실패는 통과시키고 기록 (규칙 결과만 사용)
-            log_block("llm_error", f"LLM 판별 실패, 규칙 결과만 사용: {type(e).__name__}", account_id)
-            return {"blocked": False, "kind": None, "stage": None, "reason": "LLM 판별 실패", "message": None, "llm_calls": 1}
-    return {"blocked": False, "kind": None, "stage": None, "reason": "통과", "message": None, "llm_calls": 1 if use_llm else 0}
+        return llm_stage(text, account_id)
+    return {"blocked": False, "kind": None, "stage": None, "reason": "통과", "message": None, "llm_calls": 0}
 
 
 if __name__ == "__main__":
