@@ -1,0 +1,16 @@
+# 비밀·환경
+.env
+.venv/
+__pycache__/
+*.pyc
+
+# 실행하면 생기는 산출물 (run.sh가 다시 만듦)
+data/*.db
+data/*.db-wal
+data/*.db-shm
+data/chroma_db/
+runtime/
+
+# 평가 결과는 라운드별 최종본(round*_results.json)만 남김
+evaluation/results/*
+!evaluation/results/round*_results.json
