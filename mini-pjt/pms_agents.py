@@ -236,8 +236,8 @@ def build_general_prompt(caller: core.Caller) -> str:
 
 # ---------------------------------------------------------------- 에이전트 만들기
 
-def make_llm() -> ChatBedrockConverse:
-    return ChatBedrockConverse(model=MODEL, region_name="us-east-1", temperature=0)
+def make_llm(model: str = MODEL) -> ChatBedrockConverse:
+    return ChatBedrockConverse(model=model, region_name="us-east-1", temperature=0)
 
 
 def create_worker(agent_name: str, tools, caller: core.Caller, checkpointer=None, extra_middleware=None):

@@ -17,11 +17,12 @@ from dotenv import load_dotenv
 from langchain_aws import ChatBedrockConverse
 from pydantic import BaseModel, Field
 
+from agent import FAST_MODEL
 from pms_agents import GENERAL_REFUSAL, INJECTION_REFUSAL
 
 load_dotenv()
 
-MODEL = "us.anthropic.claude-sonnet-4-5-20250929-v1:0"
+MODEL = FAST_MODEL   # 입력 가드 LLM 판별은 Haiku 4.5 (Sonnet 대비 약 1.5초 단축)
 AUDIT_LOG = Path(__file__).resolve().parent / "guard_audit.log"   # 커밋하지 않는 산출물 (.gitignore)
 LLM_CONFIDENCE = 0.7
 

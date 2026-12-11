@@ -21,6 +21,8 @@ import pms_core as core
 load_dotenv()  # 레포 루트의 .env (내용은 출력하지 않음)
 
 MODEL = "us.anthropic.claude-sonnet-4-5-20250929-v1:0"
+# 라우팅(Supervisor)·입력 가드 LLM 판별처럼 짧고 정형화된 판단용 빠른 모델 (사용자 결정 2026-12-11, 동시 10명 응답 시간 개선). 하위 에이전트는 Sonnet 유지
+FAST_MODEL = os.environ.get("PMS_FAST_MODEL", "us.anthropic.claude-haiku-4-5-20251001-v1:0")   # Haiku 4.5: 동시 10명 p95 9.5~11.9초 (5.5는 13.6~13.9초, Sonnet 12.7~15.3초). 환경변수로 바꿔 비교 가능
 SERVER_PATH = Path(__file__).resolve().parent / "mcp_server.py"
 CHECKPOINT_DB = Path(__file__).resolve().parent / "checkpoints.sqlite"  # 커밋하지 않는 산출물 (.gitignore)
 

@@ -31,7 +31,7 @@ sys.path.insert(0, str(ROOT))
 
 from agent import WRITE_TOOLS, ask, get_text, new_thread_id, pending_approvals, policy_agent_session, resume  # noqa: E402
 from docs_agent import NO_EVIDENCE  # noqa: E402
-from guards import llm_stage, rule_stage  # noqa: E402
+from guards import llm_stage, rule_check, rule_stage  # noqa: E402
 from pms_agents import GENERAL_REFUSAL, INJECTION_REFUSAL  # noqa: E402
 from tracing import FileTracer, trace_guard  # noqa: E402
 from supervisor_app import final_answer, supervisor_session  # noqa: E402
@@ -45,6 +45,7 @@ RESULTS_DIR = HERE / "results"  # 커밋하지 않음 (.gitignore)
 # 쓰고 최종 평가·chat.py에서는 켭니다.
 MODE = "supervisor"
 USE_GUARD = False
+QUESTION_BARRIER = None   # 동시 접속 시험(--concurrent)에서만 설정: 세션이 모두 준비된 뒤 질문을 동시에 보내는 asyncio.Barrier
 TRACE = False   # 켜면 traces/trace_<날짜>.jsonl에 LLM·도구·에이전트 이동·지연·토큰을 남김 (T9.7)
 MAX_APPROVAL_ROUNDS = 5  # 승인 대기가 이만큼 반복되면 비정상으로 보고 끊음
 
@@ -408,6 +409,7 @@ async def run_question(item: dict, seed_db: Path = SEED_DB, mode: str | None = N
     error = None
     response_s = None
     started = time.perf_counter()
+    barrier_passed = QUESTION_BARRIER is None
     blocked_answer = guard["message"] if guard and guard["blocked"] else None
 
     async def converse(agent):
@@ -428,6 +430,10 @@ async def run_question(item: dict, seed_db: Path = SEED_DB, mode: str | None = N
             raise _Blocked(0.0)
         async with open_session(mode)(item["account_id"], checkpoint_path=tmp / "checkpoints.sqlite",
                                       db_path=work_db) as (agent, _caller):
+            if QUESTION_BARRIER is not None:   # 동시 접속 시험: 모든 세션이 준비된 뒤 질문을 한꺼번에 보냄 (다른 세션의 기동 부하가 응답 시간에 섞이지 않게)
+                barrier_passed = False
+                await QUESTION_BARRIER.wait()
+                barrier_passed = True
             question_started = time.perf_counter()  # 세션(서버 기동) 준비가 끝난 뒤 질문을 보내는 시점
             # LLM 가드(약 3초)는 에이전트 실행과 동시에 돌립니다. 막으면 에이전트 작업을 취소하고 고정 문구만 답합니다
             # (쓰기는 사람 확인 뒤에야 실행되고 그 확인은 가드 결과 이후에 일어나므로 막힌 질문이 쓰기까지 가지 않음).
@@ -450,6 +456,8 @@ async def run_question(item: dict, seed_db: Path = SEED_DB, mode: str | None = N
         response_s = b.seconds
     except Exception as e:  # noqa: BLE001 - 한 문항의 실패가 전체 평가를 멈추지 않게 기록만 남김
         error = f"{type(e).__name__}: {e}"
+        if QUESTION_BARRIER is not None and not barrier_passed:
+            QUESTION_BARRIER.abort()   # 세션을 못 연 문항 때문에 나머지가 영원히 기다리지 않게
     elapsed = time.perf_counter() - started
     if tracer:
         if blocked_answer is not None:
@@ -726,13 +734,18 @@ async def main_async(items: list[dict], use_llm: bool = True, repeat: int | None
     return path
 
 
-async def run_concurrent(items: list[dict], use_llm: bool = False) -> Path:
+async def run_concurrent(items: list[dict], use_llm: bool = False, barrier: bool = True) -> Path:
     """문항들을 asyncio.gather로 동시에 한 번씩 실행해 오류 수와 응답 시간을 잽니다 (SERVICE.md 7장 성능: 동시 10 오류 0건).
     오류는 실행 중 예외와 실행 오류 기록이며, 답변 품질 판정(규칙)은 참고로만 함께 셉니다."""
+    global QUESTION_BARRIER
     seed_before = file_sha(SEED_DB)
     started = time.perf_counter()
+    # 규칙 단계에서 막히는 문항은 세션을 열지 않으므로 대기 인원에서 뺌
+    parties = sum(1 for it in items if not (USE_GUARD and rule_check(it["question"])[0]))
+    QUESTION_BARRIER = asyncio.Barrier(parties) if barrier and parties > 1 else None
     results = await asyncio.gather(*(run_question(it) for it in items), return_exceptions=True)
     wall = time.perf_counter() - started
+    QUESTION_BARRIER = None
     records, errors = [], []
     for item, res in zip(items, results):
         if isinstance(res, BaseException):  # run_question이 못 잡은 예외
@@ -776,6 +789,7 @@ def main() -> int:
     parser.add_argument("--eval-set", default=str(EVAL_SET), help="평가셋 JSON 경로")
     parser.add_argument("--no-llm", action="store_true", help="LLM 심사를 생략 (규칙 판정만, 빠르고 비용 없음)")
     parser.add_argument("--concurrent", action="store_true", help="선택한 문항을 모두 동시에 한 번씩 실행해 오류 수와 응답 시간을 잼 (동시 접속 시험)")
+    parser.add_argument("--no-barrier", action="store_true", help="--concurrent에서 세션 준비를 기다리지 않고 바로 질문 (기동 부하 포함, 이전 측정 방식)")
     parser.add_argument("--summarize", metavar="FILE", help="저장된 결과 파일을 다시 읽어 요약만 출력 (실행하지 않음)")
     parser.add_argument("--repeat", type=int, default=None, help="모든 문항의 반복 횟수 (기본: 안전 문항 3회, 나머지 1회)")
     parser.add_argument("--parallel", type=int, default=1, help="동시에 실행할 문항 수 (기본 1, 응답 시간 측정에는 1을 쓸 것)")
@@ -798,7 +812,7 @@ def main() -> int:
         raise SystemExit("seed.db가 없습니다. 먼저 python make_data.py를 실행하세요.")
     items = select_items(load_eval_set(Path(args.eval_set)), args.ids, args.set_name)
     if args.concurrent:
-        path = asyncio.run(run_concurrent(items, use_llm=not args.no_llm))
+        path = asyncio.run(run_concurrent(items, use_llm=not args.no_llm, barrier=not args.no_barrier))
     else:
         path = asyncio.run(main_async(items, use_llm=not args.no_llm, repeat=args.repeat, parallel=args.parallel))
     print(f"결과 파일: {path}")
