@@ -14,3 +14,4 @@ runtime/
 # 평가 결과는 라운드별 최종본(round*_results.json)만 남김
 evaluation/results/*
 !evaluation/results/round*_results.json
+!evaluation/results/ragas_*.json

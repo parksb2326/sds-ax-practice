@@ -31,3 +31,6 @@ langchain-mcp-adapters==0.3.2
 # ── HTTP API ──
 fastapi==0.165.2
 uvicorn==0.55.0
+
+# ── 평가 (evaluation/ragas_eval.py, 서비스 실행에는 불필요) ──
+ragas==0.4.4                         # RAGAS: context_recall / context_precision / faithfulness / answer_relevancy
