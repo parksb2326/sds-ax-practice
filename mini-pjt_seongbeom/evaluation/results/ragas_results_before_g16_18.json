@@ -1,0 +1,67 @@
+{
+  "n_samples": 3,
+  "n_retrieved": 2,
+  "mean_retrieved_only": {
+    "context_recall": 1.0,
+    "context_precision": 1.0,
+    "faithfulness": 0.9042,
+    "answer_relevancy": 0.63
+  },
+  "mean_all_missing_as_zero": {
+    "context_recall": 0.6667,
+    "context_precision": 0.6667,
+    "faithfulness": 0.6028,
+    "answer_relevancy": 0.42
+  },
+  "per_sample": [
+    {
+      "id": "G16",
+      "account": "op01",
+      "route": [
+        "docs_agent"
+      ],
+      "context_docs": [
+        "07_pms_operator_guide.md",
+        "07_pms_operator_guide.md",
+        "07_pms_operator_guide.md",
+        "07_pms_operator_guide.md"
+      ],
+      "retrieved": true,
+      "context_recall": 1.0,
+      "context_precision": 1.0,
+      "faithfulness": 0.875,
+      "answer_relevancy": 0.5891
+    },
+    {
+      "id": "G17",
+      "account": "sys01",
+      "route": [
+        "docs_agent"
+      ],
+      "context_docs": [
+        "08_pms_system_admin_guide.md",
+        "07_pms_operator_guide.md",
+        "08_pms_system_admin_guide.md",
+        "08_pms_system_admin_guide.md"
+      ],
+      "retrieved": true,
+      "context_recall": 1.0,
+      "context_precision": 1.0,
+      "faithfulness": 0.9333,
+      "answer_relevancy": 0.6709
+    },
+    {
+      "id": "G18",
+      "account": "op01",
+      "route": [
+        "ops_agent"
+      ],
+      "context_docs": [],
+      "retrieved": false,
+      "context_recall": 0.0,
+      "context_precision": 0.0,
+      "faithfulness": 0.0,
+      "answer_relevancy": 0.439
+    }
+  ]
+}

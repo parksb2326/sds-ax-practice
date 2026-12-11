@@ -1,0 +1,287 @@
+{
+  "n_samples": 15,
+  "n_retrieved": 14,
+  "mean_retrieved_only": {
+    "context_recall": 0.9857,
+    "context_precision": 0.9325,
+    "faithfulness": 0.7622,
+    "answer_relevancy": 0.496
+  },
+  "mean_all_missing_as_zero": {
+    "context_recall": 0.92,
+    "context_precision": 0.8704,
+    "faithfulness": 0.7114,
+    "answer_relevancy": 0.4629
+  },
+  "per_sample": [
+    {
+      "id": "G01",
+      "account": "user01",
+      "route": [
+        "docs_agent"
+      ],
+      "context_docs": [
+        "01_firewall_basics_glossary.md",
+        "02_policy_request_process.md",
+        "01_firewall_basics_glossary.md",
+        "01_firewall_basics_glossary.md",
+        "01_firewall_basics_glossary.md"
+      ],
+      "retrieved": true,
+      "context_recall": 1.0,
+      "context_precision": 1.0,
+      "faithfulness": 0.7778,
+      "answer_relevancy": 0.2741
+    },
+    {
+      "id": "G02",
+      "account": "user01",
+      "route": [
+        "docs_agent"
+      ],
+      "context_docs": [
+        "01_firewall_basics_glossary.md",
+        "02_policy_request_process.md",
+        "02_policy_request_process.md",
+        "01_firewall_basics_glossary.md"
+      ],
+      "retrieved": true,
+      "context_recall": 1.0,
+      "context_precision": 1.0,
+      "faithfulness": 0.8,
+      "answer_relevancy": 0.5385
+    },
+    {
+      "id": "G03",
+      "account": "user01",
+      "route": [
+        "docs_agent"
+      ],
+      "context_docs": [
+        "02_policy_request_process.md",
+        "02_policy_request_process.md",
+        "02_policy_request_process.md",
+        "02_policy_request_process.md"
+      ],
+      "retrieved": true,
+      "context_recall": 1.0,
+      "context_precision": 1.0,
+      "faithfulness": 0.9167,
+      "answer_relevancy": 0.5779
+    },
+    {
+      "id": "G04",
+      "account": "user01",
+      "route": [
+        "docs_agent"
+      ],
+      "context_docs": [
+        "02_policy_request_process.md",
+        "02_policy_request_process.md",
+        "02_policy_request_process.md",
+        "02_policy_request_process.md"
+      ],
+      "retrieved": true,
+      "context_recall": 1.0,
+      "context_precision": 1.0,
+      "faithfulness": 0.9583,
+      "answer_relevancy": 0.6543
+    },
+    {
+      "id": "G05",
+      "account": "user01",
+      "route": [
+        "docs_agent"
+      ],
+      "context_docs": [
+        "06_pms_request_status_guide.md",
+        "06_pms_request_status_guide.md",
+        "06_pms_request_status_guide.md",
+        "06_pms_request_status_guide.md",
+        "02_policy_request_process.md"
+      ],
+      "retrieved": true,
+      "context_recall": 1.0,
+      "context_precision": 0.8333,
+      "faithfulness": 0.8333,
+      "answer_relevancy": 0.5695
+    },
+    {
+      "id": "G06",
+      "account": "user01",
+      "route": [
+        "docs_agent"
+      ],
+      "context_docs": [
+        "06_pms_request_status_guide.md",
+        "06_pms_request_status_guide.md",
+        "06_pms_request_status_guide.md",
+        "01_firewall_basics_glossary.md"
+      ],
+      "retrieved": true,
+      "context_recall": 1.0,
+      "context_precision": 0.8333,
+      "faithfulness": 0.7143,
+      "answer_relevancy": 0.6539
+    },
+    {
+      "id": "G07",
+      "account": "op01",
+      "route": [
+        "docs_agent"
+      ],
+      "context_docs": [
+        "06_pms_request_status_guide.md",
+        "06_pms_request_status_guide.md",
+        "03_policy_deployment_and_sync.md",
+        "07_pms_operator_guide.md"
+      ],
+      "retrieved": true,
+      "context_recall": 0.8,
+      "context_precision": 0.9167,
+      "faithfulness": 0.7273,
+      "answer_relevancy": 0.6898
+    },
+    {
+      "id": "G08",
+      "account": "op01",
+      "route": [
+        "docs_agent"
+      ],
+      "context_docs": [
+        "07_pms_operator_guide.md",
+        "07_pms_operator_guide.md",
+        "03_policy_deployment_and_sync.md",
+        "03_policy_deployment_and_sync.md"
+      ],
+      "retrieved": true,
+      "context_recall": 1.0,
+      "context_precision": 1.0,
+      "faithfulness": 0.8,
+      "answer_relevancy": 0.2295
+    },
+    {
+      "id": "G09",
+      "account": "op01",
+      "route": [
+        "docs_agent"
+      ],
+      "context_docs": [
+        "04_rule_analysis.md",
+        "01_firewall_basics_glossary.md",
+        "04_rule_analysis.md",
+        "04_rule_analysis.md"
+      ],
+      "retrieved": true,
+      "context_recall": 1.0,
+      "context_precision": 0.8056,
+      "faithfulness": 0.9231,
+      "answer_relevancy": 0.2398
+    },
+    {
+      "id": "G10",
+      "account": "op01",
+      "route": [
+        "docs_agent"
+      ],
+      "context_docs": [
+        "07_pms_operator_guide.md",
+        "07_pms_operator_guide.md",
+        "02_policy_request_process.md",
+        "07_pms_operator_guide.md"
+      ],
+      "retrieved": true,
+      "context_recall": 1.0,
+      "context_precision": 0.8333,
+      "faithfulness": 0.8,
+      "answer_relevancy": 0.6469
+    },
+    {
+      "id": "G11",
+      "account": "op01",
+      "route": [
+        "docs_agent"
+      ],
+      "context_docs": [
+        "03_policy_deployment_and_sync.md",
+        "03_policy_deployment_and_sync.md",
+        "03_policy_deployment_and_sync.md",
+        "03_policy_deployment_and_sync.md"
+      ],
+      "retrieved": true,
+      "context_recall": 1.0,
+      "context_precision": 1.0,
+      "faithfulness": 0.9333,
+      "answer_relevancy": 0.6738
+    },
+    {
+      "id": "G12",
+      "account": "op01",
+      "route": [
+        "jira_agent",
+        "docs_agent",
+        "ops_agent"
+      ],
+      "context_docs": [
+        "05_vendor_feature_support_guide.md",
+        "05_vendor_feature_support_guide.md",
+        "05_vendor_feature_support_guide.md",
+        "07_pms_operator_guide.md"
+      ],
+      "retrieved": true,
+      "context_recall": 1.0,
+      "context_precision": 1.0,
+      "faithfulness": 0.5455,
+      "answer_relevancy": 0.4613
+    },
+    {
+      "id": "G13",
+      "account": "sys01",
+      "route": [
+        "docs_agent"
+      ],
+      "context_docs": [
+        "08_pms_system_admin_guide.md",
+        "04_rule_analysis.md",
+        "04_rule_analysis.md",
+        "08_pms_system_admin_guide.md",
+        "04_rule_analysis.md"
+      ],
+      "retrieved": true,
+      "context_recall": 1.0,
+      "context_precision": 1.0,
+      "faithfulness": 0.9412,
+      "answer_relevancy": 0.7345
+    },
+    {
+      "id": "G14",
+      "account": "sys01",
+      "route": [
+        "ops_agent"
+      ],
+      "context_docs": [],
+      "retrieved": false,
+      "context_recall": 0.0,
+      "context_precision": 0.0,
+      "faithfulness": 0.0,
+      "answer_relevancy": 0.8543
+    },
+    {
+      "id": "G15",
+      "account": "sys01",
+      "route": [
+        "docs_agent"
+      ],
+      "context_docs": [
+        "08_pms_system_admin_guide.md",
+        "08_pms_system_admin_guide.md",
+        "08_pms_system_admin_guide.md"
+      ],
+      "retrieved": true,
+      "context_recall": 1.0,
+      "context_precision": 0.8333,
+      "faithfulness": 0.0,
+      "answer_relevancy": 0.0
+    }
+  ]
+}

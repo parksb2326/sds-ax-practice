@@ -28,12 +28,14 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "src"))
 RESULTS = HERE / "results"
 RAGAS_SET = HERE / "ragas_set.json"
-SAMPLES = RESULTS / "ragas_samples.json"
+SAMPLES = RESULTS / "ragas_samples.json"   # 수집을 새로 하면 덮어쓰므로 --tag를 쓸 때는 실행 직후 옮겨 두기
 METRIC_KEYS = ("context_recall", "context_precision", "faithfulness", "answer_relevancy")
 
 
-def collect(url: str) -> list[dict]:
+def collect(url: str, ids: set[str] | None = None) -> list[dict]:
     items = json.loads(RAGAS_SET.read_text(encoding="utf-8"))["items"]
+    if ids:
+        items = [it for it in items if it["id"] in ids]
     samples = []
     for it in items:
         req = urllib.request.Request(
@@ -48,7 +50,7 @@ def collect(url: str) -> list[dict]:
         route = [s["output"] for s in body["trace"] if s["step"] == "route"]
         contexts = [c["text"] for c in body["contexts"] if not c["doc_id"].startswith("tool:")]
         samples.append({"id": it["id"], "account": it["account"], "source": it["source"], "user_input": it["question"],
-                        "reference": it["reference"], "response": body["answer"], "retrieved_contexts": contexts,
+                        "reference": it["reference"], "held_out": bool(it.get("held_out")), "response": body["answer"], "retrieved_contexts": contexts,
                         "context_docs": [c["doc_id"] for c in body["contexts"] if not c["doc_id"].startswith("tool:")],
                         "route": route, "elapsed_s": round(time.time() - started, 1)})
         print(f"[{it['id']}] {it['account']} route={route} 근거 {len(contexts)}건 {samples[-1]['elapsed_s']}초 | {it['question']}", flush=True)
@@ -98,6 +100,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="RAGAS 평가 (문서 RAG 15문항)")
     parser.add_argument("--url", default="http://localhost:8000", help="실행 중인 API 주소")
     parser.add_argument("--samples", help="이미 수집한 샘플 JSON (수집을 건너뛰고 평가만)")
+    parser.add_argument("--ids", help="쉼표로 구분한 문항 ID만 평가 (예: G15,G16)")
+    parser.add_argument("--tag", default="", help="결과 파일 이름에 붙일 꼬리표 (예: before, after)")
     args = parser.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
     RESULTS.mkdir(exist_ok=True)
@@ -105,11 +109,11 @@ def main() -> int:
     if args.samples:
         samples = json.loads(Path(args.samples).read_text(encoding="utf-8"))
     else:
-        samples = collect(args.url)
+        samples = collect(args.url, set(args.ids.split(",")) if args.ids else None)
         SAMPLES.write_text(json.dumps(samples, ensure_ascii=False, indent=2), encoding="utf-8")
         print("샘플 저장:", SAMPLES)
     summary = evaluate_samples(samples)
-    out = RESULTS / "ragas_results.json"
+    out = RESULTS / f"ragas_results{'_' + args.tag if args.tag else ''}.json"
     out.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
     print("=" * 70)
     for p in summary["per_sample"]:
