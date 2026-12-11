@@ -1,0 +1,10 @@
+{"event": "before_model", "message_type": "HumanMessage", "preview": "김하늘 소속 팀 알려줘", "time": "2026-12-04T10:48:19.294384"}
+{"event": "after_model", "message_type": "AIMessage", "tool_calls": ["search_employee"], "total_tokens": 766, "time": "2026-12-04T10:48:20.571556"}
+{"event": "before_model", "message_type": "ToolMessage", "preview": "김하늘 / 클라우드운영팀 / haneul.kim@samsungsds.example.com", "time": "2026-12-04T10:48:20.583577"}
+{"event": "after_model", "message_type": "AIMessage", "total_tokens": 900, "time": "2026-12-04T10:48:21.450345"}
+{"event": "before_model", "message_type": "HumanMessage", "preview": "김하늘 소속 팀 알려줘", "time": "2026-12-04T11:10:14.623498"}
+{"event": "after_model", "message_type": "AIMessage", "tool_calls": ["search_employee"], "total_tokens": 764, "time": "2026-12-04T11:10:15.928626"}
+{"event": "before_model", "message_type": "ToolMessage", "preview": "김하늘 / 클라우드운영팀 / haneul.kim@samsungsds.example.com", "time": "2026-12-04T11:10:15.937197"}
+{"event": "after_model", "message_type": "AIMessage", "total_tokens": 840, "time": "2026-12-04T11:10:16.627567"}
+{"event": "before_model", "message_type": "HumanMessage", "preview": "서울과 부산간의 거리는?", "time": "2026-12-04T11:13:05.228902"}
+{"event": "after_model", "message_type": "AIMessage", "total_tokens": 1019, "time": "2026-12-04T11:13:07.889364"}

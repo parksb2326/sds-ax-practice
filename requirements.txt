@@ -1,26 +1,26 @@
 # 삼성SDS AX 교육 패키지 리스트
 
-# 공통
-boto3
-python-dotenv
+# ── 공통 ──────────────────────────────────────────────
+boto3                       # AWS SDK. Bedrock 등 AWS 서비스(LLM, 임베딩 모델) 호출에 사용
+python-dotenv               # .env 파일의 API 키/환경변수를 읽어 os.environ에 로드
 
-# LangChain (1일차~)
-langchain
-langchain-aws
-langchain-community
-langchain-classic
-langchain-text-splitters
+# ── LangChain (1일차~) ────────────────────────────────
+langchain                   # LLM 애플리케이션 개발 프레임워크 본체 (프롬프트, 체인, 에이전트)
+langchain-aws               # LangChain과 AWS Bedrock 연동 (ChatBedrock, BedrockEmbeddings 등)
+langchain-community         # 서드파티 연동 모음 (문서 로더, 벡터스토어, 도구 등 커뮤니티 통합)
+langchain-classic           # 구버전 LangChain 방식 호환용 (LLMChain, 기존 retriever 등 레거시 API)
+langchain-text-splitters    # 긴 문서를 청크 단위로 분할 (RecursiveCharacterTextSplitter 등)
 
-# RAG (2일차~)
-langchain-chroma
-rank-bm25
-kiwipiepy
+# ── RAG (2일차~) ──────────────────────────────────────
+langchain-chroma            # Chroma 벡터DB 연동. 임베딩 저장 및 유사도 검색
+rank-bm25                   # BM25 키워드 검색 알고리즘. 벡터 검색과 결합한 하이브리드 검색용
+kiwipiepy                   # 한국어 형태소 분석기. BM25 검색 시 한국어 토큰화에 사용
 
-# LangGraph (3일차~)
-langgraph-checkpoint-sqlite
-langgraph-supervisor
+# ── LangGraph (3일차~) ────────────────────────────────
+langgraph-checkpoint-sqlite # LangGraph 상태(대화 기록)를 SQLite에 저장하는 체크포인터. 대화 유지/재개용
+langgraph-supervisor        # 슈퍼바이저 에이전트가 여러 하위 에이전트를 조율하는 멀티 에이전트 구성
 
-# MCP (4일차~)
-mcp==1.30.0
-fastmcp==2.13.0
-langchain-mcp-adapters==0.3.2
+# ── MCP (4일차~) ──────────────────────────────────────
+mcp==1.30.0                 # Model Context Protocol 공식 Python SDK. LLM과 외부 도구/데이터를 표준 방식으로 연결
+fastmcp==2.13.0             # MCP 서버를 데코레이터로 간편하게 만드는 고수준 프레임워크
+langchain-mcp-adapters==0.3.2  # MCP 서버의 도구를 LangChain/LangGraph 도구로 변환해 에이전트에서 사용
