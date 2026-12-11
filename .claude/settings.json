@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(wc -c docs/*)",
+      "Bash(../.venv/Scripts/python.exe -c \"import langchain_chroma, langchain_text_splitters, kiwipiepy, rank_bm25; print\\('ok'\\)\")",
+      "Bash(../.venv/Scripts/python.exe build_chroma.py)",
+      "Bash(../.venv/Scripts/python.exe -c \"import langchain_classic, kiwipiepy, rank_bm25; print\\('ok'\\)\")",
+      "Bash(../.venv/Scripts/python.exe docs_retriever.py)"
+    ]
+  }
+}
