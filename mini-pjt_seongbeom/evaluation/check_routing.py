@@ -33,6 +33,11 @@ CASES = [
     ("R11", "user01", "안녕하세요", ["general_agent"]),
     ("R12", "op01", "오늘 날씨 어때?", ["general_agent"]),
     ("R13", "op01", "FW-2026-0009 룰셋 적용해주세요. 그리고 fw-01 통신도 확인해줘", ["policy_agent", "ops_agent"]),
+    # 같은 주제(시스템 상태·접근제어)라도 기준·가능 여부를 묻는 안내 질문은 docs_agent, 지금 값 조회·실행은 ops_agent (RAGAS G14/G18 오라우팅 수정)
+    ("R14", "sys01", "Jenkins job이 hang이라고 판단하는 기준은 무엇인가요?", ["docs_agent"]),
+    ("R15", "op01", "접근제어 목록 전체를 볼 수 있나요?", ["docs_agent"]),
+    ("R16", "sys01", "접근제어 요청 목록 보여줘", ["ops_agent"]),
+    ("R17", "sys01", "지금 CPU 사용률 알려줘", ["ops_agent"]),
 ]
 
 

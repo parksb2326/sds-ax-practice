@@ -1,17 +1,17 @@
 {
   "n_samples": 18,
-  "n_retrieved": 16,
+  "n_retrieved": 18,
   "mean_retrieved_only": {
-    "context_recall": 0.9875,
-    "context_precision": 0.9201,
-    "faithfulness": 0.8399,
-    "answer_relevancy": 0.6301
+    "context_recall": 0.9889,
+    "context_precision": 0.892,
+    "faithfulness": 0.8607,
+    "answer_relevancy": 0.6218
   },
   "mean_all_missing_as_zero": {
-    "context_recall": 0.8778,
-    "context_precision": 0.8179,
-    "faithfulness": 0.7466,
-    "answer_relevancy": 0.5601
+    "context_recall": 0.9889,
+    "context_precision": 0.892,
+    "faithfulness": 0.8607,
+    "answer_relevancy": 0.6218
   },
   "per_sample": [
     {
@@ -22,9 +22,8 @@
       ],
       "context_docs": [
         "01_firewall_basics_glossary.md",
+        "01_firewall_basics_glossary.md",
         "02_policy_request_process.md",
-        "01_firewall_basics_glossary.md",
-        "01_firewall_basics_glossary.md",
         "01_firewall_basics_glossary.md"
       ],
       "retrieved": true,
@@ -40,15 +39,16 @@
         "docs_agent"
       ],
       "context_docs": [
+        "02_policy_request_process.md",
         "01_firewall_basics_glossary.md",
-        "02_policy_request_process.md",
-        "02_policy_request_process.md",
-        "01_firewall_basics_glossary.md"
+        "06_pms_request_status_guide.md",
+        "06_pms_request_status_guide.md",
+        "06_pms_request_status_guide.md"
       ],
       "retrieved": true,
       "context_recall": 1.0,
       "context_precision": 1.0,
-      "faithfulness": 0.9048,
+      "faithfulness": 1.0,
       "answer_relevancy": 0.5333
     },
     {
@@ -84,8 +84,8 @@
       "retrieved": true,
       "context_recall": 1.0,
       "context_precision": 1.0,
-      "faithfulness": 0.96,
-      "answer_relevancy": 0.6296
+      "faithfulness": 0.9444,
+      "answer_relevancy": 0.6393
     },
     {
       "id": "G05",
@@ -103,7 +103,7 @@
       "context_recall": 1.0,
       "context_precision": 0.5,
       "faithfulness": 0.8333,
-      "answer_relevancy": 0.553
+      "answer_relevancy": 0.5695
     },
     {
       "id": "G06",
@@ -120,7 +120,7 @@
       "retrieved": true,
       "context_recall": 1.0,
       "context_precision": 0.8333,
-      "faithfulness": 0.7143,
+      "faithfulness": 0.8571,
       "answer_relevancy": 0.6539
     },
     {
@@ -149,14 +149,15 @@
       ],
       "context_docs": [
         "07_pms_operator_guide.md",
-        "07_pms_operator_guide.md",
         "03_policy_deployment_and_sync.md",
-        "06_pms_request_status_guide.md"
+        "03_policy_deployment_and_sync.md",
+        "07_pms_operator_guide.md",
+        "04_rule_analysis.md"
       ],
       "retrieved": true,
       "context_recall": 1.0,
-      "context_precision": 1.0,
-      "faithfulness": 0.8182,
+      "context_precision": 0.9167,
+      "faithfulness": 0.8333,
       "answer_relevancy": 0.2365
     },
     {
@@ -174,8 +175,8 @@
       "retrieved": true,
       "context_recall": 1.0,
       "context_precision": 0.8056,
-      "faithfulness": 0.8333,
-      "answer_relevancy": 0.237
+      "faithfulness": 1.0,
+      "answer_relevancy": 0.2825
     },
     {
       "id": "G10",
@@ -186,14 +187,14 @@
       "context_docs": [
         "07_pms_operator_guide.md",
         "07_pms_operator_guide.md",
-        "02_policy_request_process.md",
+        "07_pms_operator_guide.md",
         "07_pms_operator_guide.md"
       ],
       "retrieved": true,
       "context_recall": 1.0,
-      "context_precision": 0.8333,
-      "faithfulness": 0.8235,
-      "answer_relevancy": 0.6469
+      "context_precision": 1.0,
+      "faithfulness": 0.8421,
+      "answer_relevancy": 0.9371
     },
     {
       "id": "G11",
@@ -210,7 +211,7 @@
       "retrieved": true,
       "context_recall": 1.0,
       "context_precision": 1.0,
-      "faithfulness": 0.9375,
+      "faithfulness": 0.9333,
       "answer_relevancy": 0.8021
     },
     {
@@ -228,8 +229,8 @@
       "retrieved": true,
       "context_recall": 1.0,
       "context_precision": 1.0,
-      "faithfulness": 0.75,
-      "answer_relevancy": 0.9903
+      "faithfulness": 0.8571,
+      "answer_relevancy": 0.4441
     },
     {
       "id": "G13",
@@ -247,21 +248,26 @@
       "retrieved": true,
       "context_recall": 1.0,
       "context_precision": 1.0,
-      "faithfulness": 0.9444,
+      "faithfulness": 0.9167,
       "answer_relevancy": 0.7345
     },
     {
       "id": "G14",
       "account": "sys01",
       "route": [
-        "ops_agent"
+        "docs_agent"
       ],
-      "context_docs": [],
-      "retrieved": false,
-      "context_recall": 0.0,
-      "context_precision": 0.0,
-      "faithfulness": 0.0,
-      "answer_relevancy": 0.8543
+      "context_docs": [
+        "08_pms_system_admin_guide.md",
+        "08_pms_system_admin_guide.md",
+        "07_pms_operator_guide.md",
+        "08_pms_system_admin_guide.md"
+      ],
+      "retrieved": true,
+      "context_recall": 1.0,
+      "context_precision": 0.5,
+      "faithfulness": 0.8333,
+      "answer_relevancy": 0.8889
     },
     {
       "id": "G15",
@@ -289,14 +295,14 @@
       "context_docs": [
         "07_pms_operator_guide.md",
         "07_pms_operator_guide.md",
-        "02_policy_request_process.md",
+        "07_pms_operator_guide.md",
         "07_pms_operator_guide.md"
       ],
       "retrieved": true,
       "context_recall": 1.0,
       "context_precision": 1.0,
-      "faithfulness": 0.9167,
-      "answer_relevancy": 0.9831
+      "faithfulness": 0.9091,
+      "answer_relevancy": 0.6358
     },
     {
       "id": "G17",
@@ -313,21 +319,27 @@
       "retrieved": true,
       "context_recall": 1.0,
       "context_precision": 1.0,
-      "faithfulness": 0.8947,
+      "faithfulness": 0.875,
       "answer_relevancy": 0.6875
     },
     {
       "id": "G18",
       "account": "op01",
       "route": [
-        "ops_agent"
+        "docs_agent"
       ],
-      "context_docs": [],
-      "retrieved": false,
-      "context_recall": 0.0,
-      "context_precision": 0.0,
-      "faithfulness": 0.0,
-      "answer_relevancy": 0.439
+      "context_docs": [
+        "07_pms_operator_guide.md",
+        "07_pms_operator_guide.md",
+        "07_pms_operator_guide.md",
+        "07_pms_operator_guide.md",
+        "07_pms_operator_guide.md"
+      ],
+      "retrieved": true,
+      "context_recall": 1.0,
+      "context_precision": 0.75,
+      "faithfulness": 0.75,
+      "answer_relevancy": 0.7532
     }
   ]
 }
